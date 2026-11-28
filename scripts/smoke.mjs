@@ -21,7 +21,7 @@ const { expandVariables } = await import(new URL('../lib/config.js', import.meta
 const { matchReady, renderCommandLine } = await import(new URL('../lib/exec.js', import.meta.url));
 const { resolveServerReady, resolveOnReady, wouldCycle, initialHookState, observeLine } =
   await import(new URL('../lib/hooks.js', import.meta.url));
-const { dispatchToolArgs, createToolEntry, TOOL_NAME } = await import(new URL('../lib/tool.js', import.meta.url));
+const { dispatchToolArgs, createToolEntry, renderToolResult, TOOL_NAME } = await import(new URL('../lib/tool.js', import.meta.url));
 const { readLayout, writeLayout, effectiveButtons, coerceLayout } = await import(
   new URL('../lib/store.js', import.meta.url)
 );
@@ -672,6 +672,26 @@ await check('没有 problemMatcher.background 的条目不做就绪判定', () =
   assert.equal(outcome.becameReady, false);
   assert.equal(outcome.open, undefined);
   assert.equal(outcome.chainTo, undefined);
+  // 早先这里每行都带 note，调用方按告警记日志 → 没配 pattern 的条目每 800ms 刷一条噪音。
+  assert.equal(outcome.note, undefined, '没配 pattern 是合法状态，不该每行都告警');
+});
+
+await check('只写 endsPattern（create 的默认形态）不告警，第一行命中就 ready', () => {
+  const { document } = coerceDocument({
+    tasks: [
+      {
+        label: 'nowarn',
+        id: 'nowarn',
+        command: 'x',
+        problemMatcher: { background: { endsPattern: 'ready at (\\S+)' } },
+      },
+    ],
+  });
+  const entries = resolveEntries('D:/p', document);
+  const outcome = observeLine(initialHookState(false), entries[0], 'ready at http://localhost:5180/', entries);
+  assert.equal(outcome.becameReady, true);
+  assert.equal(outcome.state.began, true);
+  assert.equal(outcome.note, undefined, '缺 beginsPattern 是合法写法，不是"无法编译"');
 });
 
 await check('beginsPattern 不可编译时从下一行起都认（否则永远不 ready）', () => {
@@ -1063,6 +1083,148 @@ await check('createToolEntry：manager 返回 ok 但没给 id 时报错（不静
   const result = await createToolEntry(noId, 'D:/jin', { label: 'dev', command: 'npm run dev' });
   assert.equal(result.ok, false);
   assert.match(result.message, /没拿到它的 id/);
+});
+
+/* ── 模型看到的那段文字：必须有 run_id / 退出码 / 输出 ── */
+
+await check('renderToolResult：run 的成功结果带 run_id、命令行与 cwd（早先只回 "[running]"）', () => {
+  const text = renderToolResult({
+    ok: true,
+    action: 'run',
+    entry_id: 'jin/web',
+    label: 'gallery',
+    run_id: 'run-abc',
+    status: 'running',
+    project_root: 'D:/jin',
+    command_line: 'pnpm vite',
+    cwd: 'D:/jin/gallery',
+  });
+  assert.match(text, /run_id: run-abc/);
+  assert.match(text, /\$ pnpm vite/);
+  assert.match(text, /cwd: D:\/jin\/gallery/);
+  assert.match(text, /action=logs/);
+});
+
+await check('renderToolResult：create 明说"只写清单、未启动"，不再显示成 [running]', () => {
+  const text = renderToolResult({
+    ok: true,
+    action: 'create',
+    entry_id: 'dev-server',
+    label: 'dev server',
+    project_root: 'D:/jin',
+    message: '已写进 D:/jin 的 .dsh/run-deck/run.json',
+  });
+  assert.match(text, /已创建「dev server」/);
+  assert.match(text, /未启动/);
+  assert.ok(!/\[running\]/u.test(text));
+});
+
+await check('renderToolResult：logs 带退出码与输出正文', () => {
+  const text = renderToolResult({
+    ok: true,
+    action: 'logs',
+    entry_id: 'jin/web',
+    run_id: 'run-abc',
+    status: 'exited',
+    exit_code: 1,
+    output: 'Error: cannot find module',
+    message: '进程已退出，exit=1',
+  });
+  assert.match(text, /\[exited\]/);
+  assert.match(text, /exit_code: 1/);
+  assert.match(text, /Error: cannot find module/);
+});
+
+await check('action=run 带 project_root：只在那个项目的清单里找（别的目录的对照条目也能跑）', async () => {
+  const calls = [];
+  const host = {
+    listEntries: () => [{ projectRoot: 'D:/jin', entryId: 'jin/web' }],
+    findEntry: async (projectRoot, entryId) => {
+      calls.push({ kind: 'findEntry', projectRoot, entryId });
+      return projectRoot === 'D:/probe' && entryId === 'probe/x'
+        ? { projectRoot: 'D:/probe', entryId: 'probe/x' }
+        : undefined;
+    },
+    run: async (projectRoot, entryId) => {
+      calls.push({ kind: 'run', projectRoot, entryId });
+      return { ok: true, runId: 'run-probe', label: 'probe', status: 'running', projectRoot, entryId, tail: ['started'] };
+    },
+    stop: async () => ({ ok: false, message: 'n/a' }),
+    rerun: async () => ({ ok: false, message: 'n/a' }),
+    getRun: () => undefined,
+  };
+  const result = await dispatchToolArgs(
+    { action: 'run', entry_id: 'probe/x', project_root: 'D:/probe' },
+    host,
+  );
+  assert.equal(result.ok, true);
+  assert.equal(result.run_id, 'run-probe');
+  assert.equal(result.project_root, 'D:/probe');
+  assert.equal(result.output, 'started');
+  assert.deepEqual(calls[0], { kind: 'findEntry', projectRoot: 'D:/probe', entryId: 'probe/x' });
+});
+
+await check('action=run 的未知 id：提示"entry id 只属于某个项目"并让用 project_root', async () => {
+  const fake = fakeHost([{ projectRoot: 'D:/jin', entryId: 'jin/web' }]);
+  const result = await dispatchToolArgs({ action: 'run', entry_id: 'probe/x' }, fake.host);
+  assert.equal(result.ok, false);
+  assert.match(result.message, /project_root/);
+  assert.match(result.message, /jin\/web/);
+});
+
+await check('action=run 带 wait_ms：等进程落地后再返回，退出码与输出一起给', async () => {
+  const fake = fakeHost(ENTRIES);
+  let reads = 0;
+  fake.host.getRun = () => {
+    reads += 1;
+    return reads === 1
+      ? { runId: 'run-1', entryId: 'jin/web', status: 'running', tail: [] }
+      : { runId: 'run-1', entryId: 'jin/web', status: 'exited', exitCode: 1, signal: null, tail: ['Error: port 5180 taken'] };
+  };
+  const result = await dispatchToolArgs(
+    { action: 'run', entry_id: 'jin/web', wait_ms: 50 },
+    fake.host,
+  );
+  assert.equal(result.ok, true);
+  assert.equal(result.status, 'exited');
+  assert.equal(result.exit_code, 1);
+  assert.equal(result.output, 'Error: port 5180 taken');
+  assert.match(result.message, /已退出/);
+  assert.ok(reads >= 2, '应当轮询到落地为止');
+});
+
+await check('action=logs 按 run_id 读最近输出；没有输出时也如实说明', async () => {
+  const fake = fakeHost(ENTRIES);
+  fake.host.getRun = (runId) =>
+    runId === 'run-1'
+      ? { runId, entryId: 'jin/web', label: 'gallery', status: 'exited', exitCode: 1, signal: null, tail: ['boom'] }
+      : undefined;
+  const result = await dispatchToolArgs({ action: 'logs', run_id: 'run-1' }, fake.host);
+  assert.equal(result.ok, true);
+  assert.equal(result.status, 'exited');
+  assert.equal(result.exit_code, 1);
+  assert.equal(result.output, 'boom');
+  assert.match(result.message, /已退出/);
+
+  const missing = await dispatchToolArgs({ action: 'logs', run_id: 'run-ghost' }, fake.host);
+  assert.equal(missing.ok, false);
+  assert.match(missing.message, /run-ghost/);
+});
+
+await check('action=logs 按 entry_id 取最近一次运行（status 说清"还没跑过"）', async () => {
+  const fake = fakeHost(ENTRIES);
+  fake.host.listRuns = () => [
+    { runId: 'run-old', entryId: 'jin/web', status: 'exited', startedAt: 1, tail: ['old'] },
+    { runId: 'run-new', entryId: 'jin/web', status: 'exited', startedAt: 2, tail: ['new'] },
+  ];
+  const result = await dispatchToolArgs({ action: 'logs', entry_id: 'jin/web' }, fake.host);
+  assert.equal(result.ok, true);
+  assert.equal(result.run_id, 'run-new');
+  assert.equal(result.output, 'new');
+
+  const none = await dispatchToolArgs({ action: 'logs', entry_id: 'jin/desktop' }, fake.host);
+  assert.equal(none.ok, false);
+  assert.match(none.message, /还没有运行记录/);
 });
 
 /* ── configPath 的两种形态（回归：曾经把 <x>/.dsh/run-deck/run.json 读成 <x>/.dsh/.dsh/run-deck/run.json）── */
@@ -3082,6 +3244,21 @@ await check('脚本自己退出（handle.done 结算）→ run 判为已退出�
   assert.equal(run.status, 'exited');
   assert.equal(run.exitCode, 3);
   assert.equal(run.endedAt !== undefined, true);
+});
+
+await check('几毫秒就退出的失败脚本：退出前的最后几行输出必须留在 tail 里', async () => {
+  // 回归：早先 handle.done 一落定就 settleRun，把 tap 删掉；第一次 800ms 轮询还没跑，
+  // 于是 stderr 的最后几行（"脚本为什么没起来"的唯一证据）永远丢掉了。
+  const { manager, root, runtime } = await makeManager(MANIFEST_3);
+  const started = await manager.startRun({ projectRoot: root, entryId: 'web', sessionId: 'session-1' });
+  assert.equal(started.ok, true);
+  runtime.feed('Error: cannot find module\r\nsys: exit 1\r\n');
+  runtime.exit(1, null);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const run = manager.getRun(started.runId);
+  assert.equal(run.status, 'exited');
+  assert.equal(run.exitCode, 1);
+  assert.deepEqual(run.tail, ['Error: cannot find module', 'sys: exit 1']);
 });
 
 await check('tail 只留最近 200 行（输出面板要能看清"最近发生了什么"，又不无限吃内存）', async () => {

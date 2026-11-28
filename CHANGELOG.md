@@ -4,6 +4,36 @@
 
 发布渠道：npm [`@aeroscis/dsh-run-deck`](https://www.npmjs.com/package/@aeroscis/dsh-run-deck) · 源码 <https://github.com/Aeroscis/dsh-run-deck>
 
+## [0.1.4] - 2026-11-28
+
+### 新增
+
+- **`action=logs`**：按 `run_id`（或 `entry_id` 取该条目最近一次运行）返回最近几行输出，
+  `lines` 默认 60（最多 400）。`run` / `logs` 都可以带 `wait_ms`（≤30 秒）先等进程退出或就绪，
+  再返回最终状态与输出。模型此前没有任何办法读子进程输出，只能靠端口探测和宿主日志猜
+  "脚本为什么没起来"；这是排错耗时最长的环节。
+- **`run` 支持 `project_root`**：只在该目录的清单里解析 `entry_id`，不再要求这个项目先被
+  扫描成已加载项目。在别的目录建一条对照条目再跑，不会直接回"找不到 id"。
+
+### 修复
+
+- **工具结果只剩 `[running]`**：`output.render` 早先只拼 `label [status]`，`run_id`、命令行、
+  cwd、退出码、输出全被丢掉——`stop` 因此无法调用，只能翻宿主日志找 id；`create` 也被显示成
+  "正在跑"。现在成功结果写全 `run_id` / `status` / `project_root` / `command_line` / `cwd` /
+  `exit_code` / `signal` 与最近输出，`create` 明确写"只写清单，未启动"。
+- **几毫秒就退出的脚本丢掉全部输出**：`handle.done` 一落定就结算并删掉输出抓手，而输出轮询是
+  800ms 一次，于是失败脚本的 stderr 还没被取走就没了。现在先驱动一次轮询取走最后几行，再结算。
+  `run` 的返回体因此能直接带上 `exit_code` 和最后一屏输出。
+- **没配 `problemMatcher.background` / 没写 `beginsPattern` 时日志刷告警**：前者每来一行输出就记
+  一条"这条没有 problemMatcher.background"，后者把"没配 beginsPattern"误报成"beginsPattern
+  无法编译"。现在两者都不再告警，只有正则真的编译不过才记一条（且每条 run 只记一次）。
+
+### 改进
+
+- 工具描述补上五条容易踩的事实：entry id 只属于某个项目的清单、cwd 默认是项目根目录、
+  `create` 只写清单、`run_id` 要留着给 stop/rerun/logs、清单可能被 `.gitignore` 忽略。
+- README 的工具表补 `logs` 与 `wait_ms` / `lines`，并说明 `endsPattern` 单独存在是合法写法。
+
 ## [0.1.3] - 2026-11-18
 
 ### 新增

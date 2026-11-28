@@ -304,6 +304,16 @@ host half spawn 的进程**绕过 agent 的 pwsh 沙箱**，所以：
 （`entry_id` / `run_id`），与其它 `dsh-tool-*` 一致。`@deepseek-ai/dsh-tools` 是可选依赖
 （动态 import），宿主没装时插件照常加载，只少这一个入口。
 
+工具对模型只暴露两样东西：**参数**和 **`output.render` 拼出的那段文字**。所以有三条硬约束：
+
+- 成功时那段文字必须写全 `run_id`、`status`、`command_line`、`cwd`、`exit_code` 与最近输出。
+  早先只拼 `label [status]`，模型看不到 run_id，`stop` 就没法调，只能去翻宿主日志找 id。
+- 输出不流式推送。`action=logs`（可带 `wait_ms`）是模型读"脚本为什么没起来"的唯一入口；
+  进程退出前最后几行必须留在 `RunRecord.tail` 里——`handle.done` 落定时先驱动一次轮询再结算，
+  否则几毫秒就退出的失败脚本，其 stderr 会在第一次 800ms 轮询前被丢掉。
+- `entry_id` 属于某一个项目的清单。`run` 带 `project_root` 时用 `findEntry` 现读那个目录
+  （`ensureProject`），不要求它先在会话 cwd / 已注册工作区里被扫描到。
+
 > **快捷键没有做**：DSH 0.2.0-rc 线里没有 keybinding / keymap 服务可注册（运行时包的
 > `lib/types/*.d.ts` 查过）。可达入口是浮动条 + 命令 + 工具。
 

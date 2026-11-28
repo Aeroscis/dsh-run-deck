@@ -155,29 +155,35 @@ export function observeLine(
   line: string,
   entries: ResolvedEntry[],
 ): HookOutcome {
-  // 没有 background 段的条目不走这套（VS Code 也是这样：没有 problemMatcher 就永远是"在跑"）
+  // 没有 background 段的条目不做就绪判定（VS Code 也是这样：没有 problemMatcher 就永远是"在跑"）。
+  // 注意**不要**在这里带 note：调用方把 note 当告警记日志，而每来一行输出都会走到这句，
+  // 于是没配 pattern 的条目每轮都刷一条"这条没有 problemMatcher.background"——纯噪音。
   const background = entry.problemMatcher?.background;
   if (background === undefined) {
-    return { state, becameReady: false, note: '这条没有 problemMatcher.background' };
+    return { state, becameReady: false };
   }
 
   let next: HookState = { ...state };
   let note: string | undefined;
 
-  // beginsPattern：从那之后才开始认 endsPattern。没配 beginsPattern 时一直认。
+  // beginsPattern：从那之后才开始认 endsPattern。**没配** beginsPattern 是合法写法
+  // （`create` 只写 endsPattern 时就是这种），从第一行起就认 endsPattern，不记告警；
+  // 只有"写了但编译不过"才降级成"从这一行起都认"并记一条说明。
   if (!next.began) {
-    const begins = compilePattern(background.beginsPattern);
-    if (begins === undefined) {
-      // pattern 编译失败：无法判断"开始了没有"。宁可从**这一行起**就认 endsPattern，
-      // 否则永远不 ready——一个坏 pattern 不该让整条 run 的钩子失效。
-      // 注意这里不能直接 return：同一个 line 还要继续走 endsPattern。
+    const beginsRaw = background.beginsPattern;
+    if (beginsRaw === undefined || beginsRaw.length === 0) {
       next = { ...next, began: true };
-      note = `beginsPattern 无法编译：${String(background.beginsPattern)}`;
-    } else if (begins.test(line)) {
-      return { state: { ...next, began: true }, becameReady: false, note: 'beginsPattern 命中' };
     } else {
-      // 还没开始：这一行与就绪无关
-      return { state: next, becameReady: false };
+      const begins = compilePattern(beginsRaw);
+      if (begins === undefined) {
+        next = { ...next, began: true };
+        note = `beginsPattern 无法编译：${beginsRaw}`;
+      } else if (begins.test(line)) {
+        return { state: { ...next, began: true }, becameReady: false };
+      } else {
+        // 还没开始：这一行与就绪无关
+        return { state: next, becameReady: false };
+      }
     }
   }
 

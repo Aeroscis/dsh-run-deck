@@ -200,7 +200,8 @@ dsh plugin --profile <profile> add D:/path/to/dsh-run-deck
 ### 就绪判定
 
 `endsPattern` 匹配到就认为服务起来了，可以接着执行 `serverReadyAction`（把地址交给浏览器打开）
-和 `onReady`（接另一个条目）。
+和 `onReady`（接另一个条目）。只写 `endsPattern`（`create` 的默认形态）是合法写法：从第一行
+输出起就认它，不需要 `beginsPattern`；只有"写了但编译不过"的正则才会记一条告警。
 
 写 pattern 时注意：**脚本有几种"成功"说法，pattern 就要覆盖几种**。例如某个脚本在端口上已经有服务时
 会打印「already running at …」并立刻退出，pattern 只写「ready at …」的话，这一支既不算就绪也不开浏览器，
@@ -226,10 +227,21 @@ dsh plugin --profile <profile> add D:/path/to/dsh-run-deck
 
 | action | 参数 | 作用 |
 | --- | --- | --- |
-| `run` | `entry_id`（+ `input_values?`） | 按 id 发起。`input_values` 是 `${input:id}` 的本次取值 |
+| `run` | `entry_id`（+ `input_values?` / `project_root?` / `wait_ms?` / `lines?`） | 按 id 发起。`input_values` 是 `${input:id}` 的本次取值；`wait_ms` 让调用等一会儿（≤30s）再返回状态 |
 | `stop` | `run_id` | 停掉一个 run |
 | `rerun` | `run_id` | 停掉旧的再开新的 |
-| `create` | `label` + `command`（+ `project_root?` / `is_background?` / `ready_pattern?`） | 加一个启动按钮，与 `+` 面板同一条链路，按钮 3 秒内出现 |
+| `logs` | `run_id` 或 `entry_id`（+ `wait_ms?` / `lines?`） | 读这条 run 最近几行输出；给 `entry_id` 时取该条目最近一次运行 |
+| `create` | `label` + `command`（+ `project_root?` / `is_background?` / `ready_pattern?`） | 加一个启动按钮，与 `+` 面板同一条链路，按钮 3 秒内出现；**只写清单，不启动** |
+
+成功返回里带 `entry_id`、`project_root`、`run_id`、`status`、`exit_code`、`command_line`、`cwd`，
+有输出时还带最近 `lines` 行（默认 60）。模型看到的就是这些文本，不需要去翻界面或宿主日志。
+
+几条容易踩的事实，工具描述里也写死了：
+
+- `entry id` 属于**某一个项目**的清单，不是全局 id；别的目录的条目要用 `project_root` 指过去。
+- 命令的 `cwd` 默认是项目根目录，`${workspaceFolder}` 也展开成项目根目录。
+- `create` 只写清单；`run` 返回的 `run_id` 要留着，`stop` / `rerun` / `logs` 都要它。
+- 输出不会流式推给模型，要看"脚本为什么没起来"必须调 `logs`（或 `run` 带 `wait_ms`）。
 
 所以你可以直接对 agent 说「帮我加一个跑 npm run dev 的按钮」，它会调用这个工具把条目写进
 项目的 `run.json`。直接手改 `run.json` 同样有效。
@@ -243,7 +255,7 @@ dsh plugin --profile <profile> add D:/path/to/dsh-run-deck
 
 | 内容 | 位置 | 是否进仓库 |
 | --- | --- | --- |
-| 这个项目有哪些启动项 | 项目里的 `.dsh/run-deck/run.json` | 是，与项目一起提交 |
+| 这个项目有哪些启动项 | 项目里的 `.dsh/run-deck/run.json` | 由项目决定（可以提交，也可以 `.gitignore`） |
 | 我怎么看它（顺序、显隐、图标、分组、密度） | `<pluginDataDir>/layout.json` | 否，本机私有 |
 
 `run.json` 是「这个项目有什么」，`layout.json` 是「我怎么看它」。删掉 `layout.json` 一切照常，
