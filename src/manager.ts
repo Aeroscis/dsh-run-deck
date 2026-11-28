@@ -889,8 +889,16 @@ export class RunDeckManager {
     // 输出从这一刻起就被消费（不读会把 PTY 背压住）；轮询只是来取切好的行。
     const tap = tapRunTerminal(handle);
     this.taps.set(runId, tap);
-    // 进程自己退出时把 run 判成已退出（轮询是 800ms 的，这里顺手兜住"很短的命令"）。
-    void tap.settled.then((outcome) => this.settleRun(runId, outcome));
+    // 进程自己退出时把 run 判成已退出。**先让轮询取走最后几行**：
+    // 早先这里直接 settleRun，短命令（几毫秒就 exit 的失败脚本）会在第一次
+    // 800ms 轮询之前就被收掉 tap，于是"脚本为什么没起来"的唯一证据（stderr 的
+    // 最后几行）永远丢掉了——实测正是这个让排错只能靠一轮轮加探针。
+    void tap.settled.then(() => {
+      this.pollOnce(runId);
+      if (this.runs.get(runId)?.status !== 'exited') {
+        this.settleRun(runId, tap.outcome ?? { exitCode: null, signal: null });
+      }
+    });
     this.deps.log(
       'info',
       `跑 ${runId}：${entry.label} → ${handle.pid > 0 ? `pid ${handle.pid}` : 'PTY 已开'}（${route.route.shell} ${route.route.shellArgs.join(' ')} ${commandLine}）`,
