@@ -4,6 +4,15 @@
 
 发布渠道：npm [`@aeroscis/dsh-run-deck`](https://www.npmjs.com/package/@aeroscis/dsh-run-deck) · 源码 <https://github.com/Aeroscis/dsh-run-deck>
 
+## [未发布]
+
+版本号仍是 0.1.4，尚未发布；这条改动先进仓库，等下次发版一起放出去。
+
+### 变更
+
+- **新增 `screenshots.json` 与 `assets/screenshots/bar.png`**：插件市场详情页的截图，画面是输入框上方的启动条。
+  声明放在本仓库，换图推自己的仓库即可、不用再提 PR；这两个文件不进 npm 包（市场从 GitHub 读取）。
+
 ## [0.1.4] - 2026-11-28
 
 ### 新增
