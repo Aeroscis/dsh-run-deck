@@ -12,6 +12,9 @@
 
 - **新增 `screenshots.json` 与 `assets/screenshots/bar.png`**：插件市场详情页的截图，画面是输入框上方的启动条。
   声明放在本仓库，换图推自己的仓库即可、不用再提 PR；这两个文件不进 npm 包（市场从 GitHub 读取）。
+- **新增 `assets/icon-180.png` 与 `market/Aeroscis__dsh-run-deck.yml`**：集市条目的 `icon` 字段
+  要一张 GitHub 托管的位图（SVG 不收），此前这条没有 `icon`，卡片一直退回作者头像。
+  图片是本仓库里的源文件，生效的那份在 awesome-dsh-plugin 仓库，两边要同步。同样不进 npm 包。
 
 ## [0.1.4] - 2026-11-28
 
