@@ -1223,6 +1223,51 @@ await (async () => {
     }
   });
 
+  await check('「+」面板常驻红字：agent 代劳那句话不必先点开「?」也能看到', () => {
+    const css = String(x.CSS ?? '');
+    for (const key of ['createHelpAgent', 'createHelpAgentShort']) {
+      assert.ok(Object.keys(x.ZH).includes(key), `ZH 缺 ${key}`);
+      assert.ok(Object.keys(x.EN).includes(key), `EN 缺 ${key}`);
+    }
+    assert.ok(css.includes('.__ru_agentTip'), 'CSS 缺 .__ru_agentTip（红字提示画不出来）');
+    // 红 + 加粗：这两条是"它被看见"的全部依据，缺一条就退回成一行灰字说明。
+    const tipRule = /\.__ru_agentTip\{[^}]*\}/u.exec(css)?.[0] ?? '';
+    assert.match(tipRule, /font-weight:\s*(?:bold|700)/u, '红字提示没加粗');
+    assert.match(tipRule, /color:var\(--dsw-alias-state-error-primary\)/u, '红字提示没用报错红');
+
+    // 渲染树里必须真的出现：默认（收起态、没点问号）就在候选区块末尾。
+    const internals = x;
+    const rendered = internals.AddPanel({
+      entries: [],
+      runtime: { t: (key) => internals.ZH[key] ?? key, locale: 'zh' },
+      projectRoot: 'D:/p',
+      onClosePanel: () => {},
+      onCreateTask: async () => ({ ok: true, entry: 'x' }),
+    });
+    const classes = new Set();
+    const texts = [];
+    const walk = (node) => {
+      if (node === null || node === undefined) return;
+      if (typeof node === 'string') { texts.push(node); return; }
+      if (Array.isArray(node)) { node.forEach(walk); return; }
+      if (typeof node !== 'object') return;
+      const cls = node.props?.className;
+      if (typeof cls === 'string') cls.split(/\s+/u).forEach((name) => classes.add(name));
+      walk(node.children);
+    };
+    walk(rendered);
+    assert.ok(classes.has('__ru_agentTip'), '收起态没画出红字提示');
+    assert.ok(
+      texts.some((text) => text.includes(internals.ZH.createHelpAgentShort)),
+      '红字提示的文案没出现在面板里',
+    );
+    assert.equal(
+      texts.includes(internals.ZH.createHelpAgent),
+      false,
+      '长版那段只该在「?」展开后出现，不该常驻',
+    );
+  });
+
   await check('「+」面板能渲染：基础两栏 / 探测区块 / 展开后的字段都不抛错', () => {
     /** 把假 React 的 JSX 对象树摊平成"类名集合 + 文本数组"。 */
     const collect = (tree) => {
