@@ -117,7 +117,7 @@ const barProps = {
 
 const globalState = {
   ok: true,
-  pluginVersion: '0.1.4',
+  pluginVersion: '0.1.5',
   dataDir: 'C:/Users/Aeroscis/.dsh/plugin-data/dsh-run-deck',
   configSource: 'defaults',
   projects: [
