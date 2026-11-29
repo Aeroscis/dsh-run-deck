@@ -681,18 +681,22 @@ await (async () => {
     const m = mountInteractions('SettingsPanel', { ...baseBarProps, runs });
 
     // 段落标题与说明都在（中英各一份）
-    for (const key of ['settingsRuns', 'settingsNoRuns', 'settingsFinishedRuns', 'settingsFinishedHint']) {
+    for (const key of [
+      'settingsRuns', 'settingsNoRuns', 'settingsFinishedRuns', 'settingsFinishedHint', 'settingsRunOutputHint',
+    ]) {
       assert.ok(Object.keys(x.ZH).includes(key), `ZH 缺 ${key}`);
       assert.ok(Object.keys(x.EN).includes(key), `EN 缺 ${key}`);
     }
 
     // 「进行中」与「最近结束」两段都要真的画出那几行（先前是整块铺出来、不分段）
-    const keys = m.inTree(m.tree, (node) =>
-      typeof node.props?.className === 'string' && node.props.className.split(/\s+/u).includes('__ru_key'),
-    );
-    const labels = keys.map((node) => m.buttonText(node)).filter((text) => text.length > 0);
+    const labels = m
+      .inTree(m.tree, (node) =>
+        typeof node.props?.className === 'string' && node.props.className.split(/\s+/u).includes('__ru_runLabel'),
+      )
+      .map((node) => m.buttonText(node))
+      .filter((text) => text.length > 0);
     assert.ok(labels.includes('还在跑的服务'), '进行中的那条要列出来');
-    assert.ok(labels.includes('刚结束的一次'), '已结束的也要能看到（末次输出是排错证据）');
+    assert.ok(labels.includes('刚结束的一次'), '已结束的也要能看到');
     assert.ok(labels.includes('更早结束的一次'));
 
     // 关键断言：`exited` 那两行的**状态文字**不能出现在「进行中」那段之下。
@@ -713,11 +717,60 @@ await (async () => {
     );
   });
 
+  await check('⚙ 面板只做索引：一行「项目 / 按钮 / 状态」，绝不把输出抄进来', () => {
+    // 用户的原话：这些运行"直接说是哪个工作区哪个按钮不行吗"。
+    // 面板列的是**跨项目**的全部记录，所以光写 `debug` 分不清是哪个工作区的。
+    const runs = [
+      {
+        runId: 'r1',
+        projectRoot: 'D:\\Flora\\ProgramProjects\\cteno',
+        entryId: 'debug',
+        label: 'debug',
+        status: 'exited',
+        startedAt: 300,
+        exitCode: 0,
+        // 故意带一屏输出：它**不该**出现在面板里
+        tail: ['[Cteno] 窗口地址: ctenod 托管的前端（生产形态）', '[Cteno] 启动 ctenod (127.0.0.1:7200) ...'],
+      },
+    ];
+    const m = mountInteractions('SettingsPanel', { ...baseBarProps, runs });
+    const flat = m.buttonText({ children: m.tree.children });
+
+    // 项目名要出现（从路径最后一段取，反斜杠也要认）
+    assert.ok(flat.includes('cteno'), `行里要写清是哪个工作区（实际：${flat}）`);
+    // 按钮名要出现
+    assert.ok(flat.includes('debug'), '行里要写清是哪个按钮');
+    // 状态要是**人话**（走字典），不是裸的 `exited`
+    assert.ok(flat.includes(x.ZH.exited), '状态要用人话（走 t(run.status)）');
+
+    // 输出不许抄进来：这两句是 cteno 脚本自己的输出，属于悬浮卡的地盘
+    assert.equal(flat.includes('窗口地址'), false, '⚙ 面板把 run 的输出抄进来了');
+    assert.equal(flat.includes('127.0.0.1:7200'), false, '⚙ 面板把 run 的输出抄进来了');
+
+    // 也不许再用那条 pre 样式（早先每条都挂一段 `.__ru_runTail`）
+    const tails = m.inTree(m.tree, (node) =>
+      typeof node.props?.className === 'string' && node.props.className.split(/\s+/u).includes('__ru_runTail'),
+    );
+    assert.equal(tails.length, 0, '面板里不该再有输出块');
+
+    // 但要在合适的位置告诉用户输出去哪看
+    assert.ok(flat.includes(x.ZH.settingsRunOutputHint), '有记录时要提示输出在按钮悬停卡里');
+  });
+
+  await check('projectNameOf：Windows / POSIX 路径与结尾斜杠都取到最后一段', () => {
+    assert.equal(x.projectNameOf('D:\\Flora\\ProgramProjects\\cteno'), 'cteno');
+    assert.equal(x.projectNameOf('D:/Flora/ProgramProjects/cteno'), 'cteno');
+    assert.equal(x.projectNameOf('D:/Flora/ProgramProjects/cteno/'), 'cteno');
+    assert.equal(x.projectNameOf('D:\\Flora\\ProgramProjects\\cteno\\\\'), 'cteno');
+    assert.equal(x.projectNameOf('cteno'), 'cteno');
+  });
+
   await check('⚙ 面板：没有 run 时两段都给空态，不画空表格', () => {
     const m = mountInteractions('SettingsPanel', { ...baseBarProps, runs: [] });
     const flat = m.buttonText({ children: m.tree.children });
     assert.ok(flat.includes(x.ZH.settingsNoRuns), '没有进行中的 run 要给出空态文案');
     assert.equal(flat.includes(x.ZH.settingsFinishedRuns), false, '一条记录都没有时不该出现「最近结束」段');
+    assert.equal(flat.includes(x.ZH.settingsRunOutputHint), false, '没有记录时不必提示输出在哪');
   });
 
   /* ── 交互级：编辑面板 ── */

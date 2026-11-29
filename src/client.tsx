@@ -243,7 +243,8 @@ const ZH: Record<string, string> = {
   settingsRuns: '进行中的运行',
   settingsNoRuns: '没有进行中的运行',
   settingsFinishedRuns: '最近结束',
-  settingsFinishedHint: '这些已经跑完了，只是还把末次输出留着；下面那句是它自己的输出。',
+  settingsFinishedHint: '这些已经跑完了。输出在按钮悬停卡里，这里只看状态。',
+  settingsRunOutputHint: '要看某条的输出：把鼠标放到按钮条上对应的那颗按钮上。',
   settingsWarnings: '告警',
   settingsDensity: '按钮密度',
   settingsVersion: '版本',
@@ -383,7 +384,8 @@ const EN: Record<string, string> = {
   settingsRuns: 'Active runs',
   settingsNoRuns: 'No active runs',
   settingsFinishedRuns: 'Recently finished',
-  settingsFinishedHint: 'These already exited; their last output is kept below each one.',
+  settingsFinishedHint: 'These already exited. Output lives in the button hover card; this list is status only.',
+  settingsRunOutputHint: 'To read a run’s output, hover the matching button on the bar.',
   settingsWarnings: 'Warnings',
   settingsDensity: 'Button density',
   settingsVersion: 'Version',
@@ -648,7 +650,15 @@ const CSS = [
   // 失败原因：保留原话的换行与长路径（不折损、可选中复制）
   '.__ru_errorText{margin:0 0 8px;padding:8px 10px;border-radius:10px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-state-error-primary);font-size:12px;line-height:18px;white-space:pre-wrap;word-break:break-word;user-select:text}',
   // run 的最近几行输出（面板里"脚本自己为什么没起来"的唯一证据）
-  '.__ru_runTail{margin:0;padding:6px 8px;border-radius:8px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary);font-family:var(--dsw-font-family-mono,monospace);font-size:11px;line-height:16px;white-space:pre-wrap;word-break:break-word;user-select:text;max-height:240px;overflow:auto}',
+  // ⚙ 面板里的 run 索引：一行一条，左边"项目 / 按钮"，右边状态。
+  // 早先这里挂的是 `.__ru_runTail`（每条输出整段 pre）——面板被几屏控制台糊住，
+  // 反而看不出谁在跑。输出归按钮悬停卡，这里只做索引。
+  '.__ru_runList{display:flex;flex-direction:column;gap:2px;margin-bottom:8px}',
+  '.__ru_runRow{display:flex;align-items:baseline;gap:8px;min-width:0;font-size:12px;line-height:18px}',
+  '.__ru_runWhere{flex:1;min-width:0;display:flex;align-items:baseline;gap:6px;overflow:hidden}',
+  '.__ru_runProj{flex:none;color:var(--dsw-alias-label-tertiary);font-size:11px;padding:0 5px;border-radius:6px;border:1px solid var(--dsw-alias-border-l2);white-space:nowrap}',
+  '.__ru_runLabel{min-width:0;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+  '.__ru_runState{flex:none;color:var(--dsw-alias-label-secondary);font-family:var(--dsw-font-family-mono,monospace);font-size:11px;white-space:nowrap}',
   // 输出面板：把执行缝本来就攒着的最近几百行接出来摊开看。
   // 输出**一直在被收着**（尾行 800ms 一拍），之前只是没有一个口子亮出来。
   // 字号走 `--ru-out-font`（卡根节点上按档位写进来）：改字号就是改这一个变量，
@@ -3732,11 +3742,28 @@ function RunPreviewCard(props: RunPreviewCardProps): React.ReactElement {
  * ================================================================== */
 
 /**
+ * 一个项目根目录 → 人认得的名字（取最后一段）。
+ *
+ * ⚙ 面板列的是**全部** run 记录，跨项目；只写 `debug` 分不清是哪个工作区的
+ * `debug`，所以每行都要带上项目名。`D:\Flora\ProgramProjects\cteno` 与
+ * `D:/Flora/ProgramProjects/cteno` 都要能得出 `cteno`。
+ */
+function projectNameOf(projectRoot: string): string {
+  const trimmed = projectRoot.replace(/[\\/]+$/u, '');
+  const parts = trimmed.split(/[\\/]/u).filter((part) => part.length > 0);
+  return parts.at(-1) ?? trimmed;
+}
+
+/**
  * 一组 run 记录（⚙ 面板里「进行中的运行」与「最近结束」两段共用）。
  *
- * 抽出来只为让两段长得一样：`label · status · pid · exit · url · 接力` 一行，
- * 下面再挂这条自己的末次输出。面板是"排查为什么没起来"的地方，
- * 所以状态与输出必须挨着同一行，不能分到两个区块去。
+ * **一行一条，只说清"哪个工作区、哪个按钮、什么状态"**，不贴输出。
+ *
+ * 早先这里把 `run.tail`（最多 200 行）整段铺在每条下面，理由写的是"排错要看"，
+ * 但那是把面板当成了终端：面板一打开先被几屏控制台糊住，反而看不出到底谁在跑。
+ * 输出本来就有自己的位置——把鼠标放在按钮条上对应的那颗按钮上，悬浮卡里就是
+ * 它（`outputRunOf` 在没在跑时也回落到最近一条已结束的），还能钉住、能调字号。
+ * 面板只负责索引。
  *
  * **刻意写成普通渲染函数而不是组件**：离线自测的假 React 只摊平字面树、不展开
  * 嵌套组件，做成 `<RunRows/>` 时那几行在自测里根本看不见——而这个面板的分段
@@ -3745,25 +3772,21 @@ function RunPreviewCard(props: RunPreviewCardProps): React.ReactElement {
  */
 function renderRunRows(runs: RunDeckState['runs'], runtime: Runtime): React.ReactElement {
   return (
-    <div className="__ru_kv">
+    <div className="__ru_runList">
       {runs.map((run) => (
-        <React.Fragment key={run.runId}>
-          <span className="__ru_key">{run.label}</span>
-          <span className="__ru_val">
-            {run.status}
-            {run.pid !== undefined && run.pid > 0 ? ` · pid ${run.pid}` : ''}
+        <div className="__ru_runRow" key={run.runId}>
+          <span className="__ru_runWhere">
+            <span className="__ru_runProj">{projectNameOf(run.projectRoot)}</span>
+            <span className="__ru_runLabel">{run.label}</span>
+          </span>
+          <span className="__ru_runState">
+            {runtime.t(run.status)}
             {run.exitCode !== undefined && run.exitCode !== null ? ` · exit ${run.exitCode}` : ''}
             {run.ready?.url !== undefined ? ` · ${run.ready.url}` : ''}
             {/* onReady 接力：点一个按钮却跑起来两条，界面必须说出来（manifest 里写的） */}
             {run.chainedTo !== undefined ? ` · → ${run.chainedTo}（onReady）` : ''}
           </span>
-          {/* 脚本自己没起来时，唯一说得清原因的就是它自己的输出 */}
-          {run.tail !== undefined && run.tail.length > 0 ? (
-            <span className="__ru_key" style={{ gridColumn: '1 / -1' }}>
-              <pre className="__ru_runTail">{run.tail.join('\n')}</pre>
-            </span>
-          ) : null}
-        </React.Fragment>
+        </div>
       ))}
     </div>
   );
@@ -3852,6 +3875,13 @@ function SettingsPanel(props: BarProps): React.ReactElement {
           </p>
           {renderRunRows(finishedRuns, runtime)}
         </>
+      ) : null}
+
+      {/* 有记录就提一句输出在哪：面板只给索引，不替悬浮卡抄一遍控制台。 */}
+      {props.runs.length > 0 ? (
+        <p className="__ru_popHint" style={{ marginTop: 0 }}>
+          {runtime.t('settingsRunOutputHint')}
+        </p>
       ) : null}
 
       {warnings.length > 0 ? (
@@ -4408,6 +4438,7 @@ export default Object.assign(plugin, {
     parseEnvLines,
     popupSpaceFor,
     previewOffsets,
+    projectNameOf,
     quoteArgument,
     readStoredOutputFont,
     rememberOutputFont,
