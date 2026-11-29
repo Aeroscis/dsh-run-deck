@@ -243,8 +243,6 @@ const ZH: Record<string, string> = {
   settingsRuns: '进行中的运行',
   settingsNoRuns: '没有进行中的运行',
   settingsFinishedRuns: '最近结束',
-  settingsFinishedHint: '这些已经跑完了。输出在按钮悬停卡里，这里只看状态。',
-  settingsRunOutputHint: '要看某条的输出：把鼠标放到按钮条上对应的那颗按钮上。',
   settingsWarnings: '告警',
   settingsDensity: '按钮密度',
   settingsVersion: '版本',
@@ -384,8 +382,6 @@ const EN: Record<string, string> = {
   settingsRuns: 'Active runs',
   settingsNoRuns: 'No active runs',
   settingsFinishedRuns: 'Recently finished',
-  settingsFinishedHint: 'These already exited. Output lives in the button hover card; this list is status only.',
-  settingsRunOutputHint: 'To read a run’s output, hover the matching button on the bar.',
   settingsWarnings: 'Warnings',
   settingsDensity: 'Button density',
   settingsVersion: 'Version',
@@ -3866,22 +3862,15 @@ function SettingsPanel(props: BarProps): React.ReactElement {
         早先这里把 `props.runs` 整个铺出来、块标题却写着「进行中的运行」，
         于是跑过的每一次都堆在标题下面（同名条目几行 `exited · exit 0`），
         看起来就是"明明没在运行，却列了一屏正在运行"。状态与分组现在对得上。
+
+        段标题下一句说明都不写：段名与每行末尾的状态（`已退出 · exit 0`）
+        已经把这件事说完了，再加一句"这些都跑完了"是重复。
       */}
       {finishedRuns.length > 0 ? (
         <>
           <div style={{ marginBottom: 6, marginTop: 10 }}>{runtime.t('settingsFinishedRuns')}</div>
-          <p className="__ru_popHint" style={{ marginTop: 0 }}>
-            {runtime.t('settingsFinishedHint')}
-          </p>
           {renderRunRows(finishedRuns, runtime)}
         </>
-      ) : null}
-
-      {/* 有记录就提一句输出在哪：面板只给索引，不替悬浮卡抄一遍控制台。 */}
-      {props.runs.length > 0 ? (
-        <p className="__ru_popHint" style={{ marginTop: 0 }}>
-          {runtime.t('settingsRunOutputHint')}
-        </p>
       ) : null}
 
       {warnings.length > 0 ? (

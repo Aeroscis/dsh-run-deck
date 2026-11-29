@@ -103,9 +103,7 @@ const html = `<!doctype html>
     <div style="margin-bottom:6px">${esc(zh('settingsRuns'))}</div>
     <div class="__ru_runList">${active.map(row).join('')}</div>
     <div style="margin-bottom:6px;margin-top:10px">${esc(zh('settingsFinishedRuns'))}</div>
-    <p class="__ru_popHint" style="margin-top:0">${esc(zh('settingsFinishedHint'))}</p>
     <div class="__ru_runList">${finished.map(row).join('')}</div>
-    <p class="__ru_popHint" style="margin-top:0">${esc(zh('settingsRunOutputHint'))}</p>
   </div>
 </body></html>`;
 

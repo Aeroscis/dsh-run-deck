@@ -680,12 +680,16 @@ await (async () => {
     ];
     const m = mountInteractions('SettingsPanel', { ...baseBarProps, runs });
 
-    // 段落标题与说明都在（中英各一份）
-    for (const key of [
-      'settingsRuns', 'settingsNoRuns', 'settingsFinishedRuns', 'settingsFinishedHint', 'settingsRunOutputHint',
-    ]) {
+    // 段落标题都在（中英各一份）
+    for (const key of ['settingsRuns', 'settingsNoRuns', 'settingsFinishedRuns']) {
       assert.ok(Object.keys(x.ZH).includes(key), `ZH 缺 ${key}`);
       assert.ok(Object.keys(x.EN).includes(key), `EN 缺 ${key}`);
+    }
+    // 说明性文案**不要**：段名 + 每行末尾的状态已经把话说完了，
+    // 再加一句"这些都跑完了""输出在哪看"是纯重复（用户明确删掉过）。
+    for (const key of ['settingsFinishedHint', 'settingsRunOutputHint']) {
+      assert.equal(Object.keys(x.ZH).includes(key), false, `ZH 不该再有 ${key}`);
+      assert.equal(Object.keys(x.EN).includes(key), false, `EN 不该再有 ${key}`);
     }
 
     // 「进行中」与「最近结束」两段都要真的画出那几行（先前是整块铺出来、不分段）
@@ -753,8 +757,9 @@ await (async () => {
     );
     assert.equal(tails.length, 0, '面板里不该再有输出块');
 
-    // 但要在合适的位置告诉用户输出去哪看
-    assert.ok(flat.includes(x.ZH.settingsRunOutputHint), '有记录时要提示输出在按钮悬停卡里');
+    // 也不许补一句说明性文字：段名 + 每行状态已经把话说完了
+    assert.equal(flat.includes('悬停'), false, '面板里不该再有"输出在哪看"的说明');
+    assert.equal(flat.includes('跑完了'), false, '面板里不该再有"这些都跑完了"的说明');
   });
 
   await check('projectNameOf：Windows / POSIX 路径与结尾斜杠都取到最后一段', () => {
@@ -770,7 +775,6 @@ await (async () => {
     const flat = m.buttonText({ children: m.tree.children });
     assert.ok(flat.includes(x.ZH.settingsNoRuns), '没有进行中的 run 要给出空态文案');
     assert.equal(flat.includes(x.ZH.settingsFinishedRuns), false, '一条记录都没有时不该出现「最近结束」段');
-    assert.equal(flat.includes(x.ZH.settingsRunOutputHint), false, '没有记录时不必提示输出在哪');
   });
 
   /* ── 交互级：编辑面板 ── */
