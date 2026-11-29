@@ -159,6 +159,10 @@ const ZH: Record<string, string> = {
     '给当前工作区建一个「启动项」：一个按钮，点它就在项目里跑一条固定命令（dev server、构建、测试这类）。\n\n填名称和一行命令就能建；上面的候选点一下自动填。工作目录、环境变量、就绪正则这些在「更多设置」里。\n\n条目写进项目的 .dsh/run-deck/run.json（和手改同一个文件，可以进 git），创建后自动钉到上面的按钮条。',
   createHelpAgent:
     '不想自己填：对 agent 说「帮我加一个跑 dev server 的按钮」就行——它会用 run-deck 工具写进同一个 run.json，按钮条上就会出现。要改已有条目，可以到 ☰「管理」面板点「编辑」，也可以让它直接改 .dsh/run-deck/run.json。',
+  // + 面板里常驻的一句红字：把「?」里那段"让 agent 代劳"压缩成一句，
+  // 只留触发语与两条出口，免得用户根本不去展开问号。
+  createHelpAgentShort:
+    '不想自己填：对 agent 说「帮我加一个跑 dev server 的按钮」，它会写进同一个 run.json；改已有条目到 ☰「管理」点「编辑」，或让它直接改这个文件。',
   detectTitle: '从项目里检测',
   detectHint: '点一条就填进下面的表单（填进去之后仍然可以改）。',
   detectLoading: '正在读 package.json…',
@@ -295,6 +299,8 @@ const EN: Record<string, string> = {
     'Adds a launch entry to this workspace: a button that runs one fixed command in the project (a dev server, a build, tests).\n\nA name and a one-line command are enough; detected candidates above fill the form in one click. Working directory, env vars and ready patterns live under "More settings".\n\nThe entry is written into the project’s .dsh/run-deck/run.json (the same file you could edit by hand; it can go into git) and pinned to the bar above.',
   createHelpAgent:
     'Rather not fill it in? Tell your agent: "add a launch button that runs npm run dev" — it uses the run-deck tool to write the same run.json, and the button appears on the bar. To change existing entries, use "Edit" in the ☰ manage panel, or ask it to edit .dsh/run-deck/run.json directly.',
+  createHelpAgentShort:
+    'Rather not fill it in? Tell your agent "add a button that runs my dev server" — it writes the same run.json and the button appears on the bar. To change an entry, use "Edit" in the ☰ manage panel, or ask it to edit the file.',
   detectTitle: 'Detected in this project',
   detectHint: 'Click one to fill the form below (you can still change every field).',
   detectLoading: 'Reading package.json…',
@@ -623,6 +629,9 @@ const CSS = [
   '.__ru_panelHead{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:2px}',
   '.__ru_panelTitle{font-size:12px;font-weight:600;color:var(--dsw-alias-label-secondary)}',
   '.__ru_panelHint{font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}',
+  // 面板里的红字提示（「不想自己填就让 agent 代劳」）：刻意用报错红 + 加粗、字号比
+  // 上面那几行 hint 大一档，因为它不想被当成又一行灰字说明滑过去。
+  '.__ru_agentTip{margin:8px 0 0;font-size:12px;line-height:18px;font-weight:700;color:var(--dsw-alias-state-error-primary);white-space:pre-wrap;word-break:break-word}',
   '.__ru_chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}',
   '.__ru_chip{display:inline-flex;align-items:center;gap:6px;max-width:100%;height:26px;padding:0 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:100px;background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}',
   '.__ru_chip:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);border-color:var(--dsw-alias-border-l3)}',
@@ -2688,6 +2697,10 @@ function AddPanel(props: BarProps): React.ReactElement {
           {detection !== null && !detecting && scripts.length === 0 ? (
             <p className="__ru_panelHint">{runtime.t('detectEmpty')}</p>
           ) : null}
+          {/* 「不想自己填」常驻这一句红字，就挨在「用下面的通用模板，或者直接自己填」
+              之后：同一句话在「?」里有一整段，但用户多半不会去点问号，所以把"让 agent
+              代劳"直接摆在候选区里。这句话与"检测到几个 script"无关，两种状态都在。 */}
+          <p className="__ru_agentTip">{runtime.t('createHelpAgentShort')}</p>
           {templates.length > 0 ? (
             <>
               <p className="__ru_panelHint" style={{ marginTop: 8 }}>

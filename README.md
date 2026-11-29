@@ -103,6 +103,8 @@ dsh plugin --profile <profile> add D:/path/to/dsh-run-deck
 - 提交前逐项校验：坏正则、不存在的工作目录、非法环境变量名、撞车的 `id`、
   指向不存在条目的 `onReady`、说了要开地址却没给 URL 正则——一律拒绝写入并说明原因
 - 该目录还没有 `.dsh/run-deck/run.json` 时，会连清单一起创建
+- 候选区里常驻一行加粗红字：不想自己填就对 agent 说「帮我加一个跑 dev server 的按钮」，
+  它会写进同一个 `run.json`；改已有条目到 `☰`「管理」点「编辑」，或让它直接改这个文件
 
 标题旁的 `?` 展开面板说明。
 
