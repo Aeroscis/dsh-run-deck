@@ -1357,17 +1357,31 @@ function nextDensityOf(density: ButtonDensity): ButtonDensity {
  * 窗口里仍然不许盖：只有**本地没有待确认的档位**，或者**host 已经和本地一致**
  * 时才采纳轮询值。写回失败时本地就一直说了算（刷新页面再回到 host 记着的那档）。
  *
- * @param polled host 那份 `layout.density`（没写过就是 undefined）
+ * 密度**按项目存**以后多出一条：`polled === undefined` 不能再一律"不动"。那是
+ * "这个项目还没单独选过档位"的意思，该退回默认的 `full`——否则从切过紧凑的项目
+ * 切到一个没设过的项目，条会顶着上一个项目的档位不动（本地 state 是跨会话共享的）。
+ *
+ * @param polled host 那份 `layout.density`（这个项目没写过就是 undefined）
  * @param pending 本地刚点下去、还没被 host 确认的档位；没有则为 null
+ * @param pendingRoot 待确认那一档是为哪个项目点的（切项目后它就作废）
+ * @param polledRoot 这一轮轮询问的是哪个项目
  * @returns 该采纳的档位；null = 保持本地不变
  */
 function densityFromPoll(
   polled: ButtonDensity | undefined,
   pending: ButtonDensity | null,
+  pendingRoot: string | null = null,
+  polledRoot: string | null = null,
 ): ButtonDensity | null {
-  if (polled === undefined) return null;
-  if (pending !== null && pending !== polled) return null;
-  return polled;
+  // 换了项目：之前那个项目的待确认档位与这一轮无关，直接按这一轮的值说话。
+  const sameProject = (pendingRoot ?? '') === (polledRoot ?? '');
+  if (sameProject && pending !== null) {
+    // 同一个项目、还在等 host 确认：host 没跟上就继续顶住（不能盖掉用户刚点的）。
+    if (pending !== polled) return null;
+    return polled;
+  }
+  // 这个项目没写过密度 = 用默认档（不能留着上一个项目的档位）。
+  return polled ?? 'full';
 }
 
 /**
@@ -3858,18 +3872,37 @@ function FloatingBarHost(props: HostProps): React.ReactElement | null {
    * 这就是"点一下切到完整信息，过几秒自己跳回仅图标"的修法：`/state` 每 2.5 秒
    * 回来一次，早先无条件用 `layout.density` 覆盖本地，于是刚点的档位被旧值盖回去。
    * 详见 `densityFromPoll`。
+   *
+   * 带 `projectRoot` 是因为密度**按项目存**：切项目时"待确认"必须跟着作废，
+   * 否则在 A 项目里点的档位会挡住 B 项目轮询回来的真值。
    */
-  const densityPendingRef = React.useRef<ButtonDensity | null>(null);
+  const densityPendingRef = React.useRef<{ projectRoot: string | null; density: ButtonDensity } | null>(
+    null,
+  );
   /** 输出卡字号（px）：浏览器本地记住，不进 layout.json（那要宿主加路由 + 重启）。 */
   const [outputFont, setOutputFont] = React.useState<number>(() => readStoredOutputFont());
 
-  /** 采纳轮询回来的密度（本地有待确认的改动且 host 还没跟上时保持不动）。 */
-  const applyPolledDensity = React.useCallback((polled: ButtonDensity | undefined): void => {
-    const next = densityFromPoll(polled, densityPendingRef.current);
-    if (next === null) return;
-    densityPendingRef.current = null;
-    setDensity(next);
-  }, []);
+  /**
+   * 采纳轮询回来的密度（本地有待确认的改动且 host 还没跟上时保持不动）。
+   *
+   * @param polled host 带回的那个项目的密度
+   * @param projectRoot 这一轮轮询的焦点项目（缺省 = 没有焦点）
+   */
+  const applyPolledDensity = React.useCallback(
+    (polled: ButtonDensity | undefined, projectRoot: string | null = null): void => {
+      const pending = densityPendingRef.current;
+      const next = densityFromPoll(
+        polled,
+        pending?.density ?? null,
+        pending?.projectRoot ?? null,
+        projectRoot,
+      );
+      if (next === null) return;
+      densityPendingRef.current = null;
+      setDensity(next);
+    },
+    [],
+  );
 
   /**
    * 改密度：**先本地、再写回 host**，两件事一起做。
@@ -3877,22 +3910,32 @@ function FloatingBarHost(props: HostProps): React.ReactElement | null {
    * - 只改本地 → 下一轮 2.5 秒的 `/state` 把旧档位带回来，就是"点了一下又自己跳回去"；
    * - 只写回 host → 要等下一轮轮询才生效，点下去像是没反应。
    *
+   * 写回时**带上当前项目根目录**：密度按项目存，不带的话这次点击会被写成
+   * "所有项目的缺省档"，而当前项目自己那一格还没写——refresh 之后又被旧值盖回去。
+   *
    * 写回失败也不弹回本地：这一页里用户点的档位说了算（刷新页面再回到 host 记着的那档），
    * 失败这件事只留一条诊断，不打断操作。
    */
-  const commitDensity = React.useCallback((next: ButtonDensity): void => {
-    densityPendingRef.current = next;
-    setDensity(next);
-    void (async () => {
-      const result = await call('/density', 'POST', { density: next });
-      if (!result.ok) {
-        reportKeyed(`density-save-failed:${next}`, 'density-save-failed', {
+  const commitDensity = React.useCallback(
+    (next: ButtonDensity, projectRoot: string | null): void => {
+      densityPendingRef.current = { projectRoot, density: next };
+      setDensity(next);
+      void (async () => {
+        const result = await call('/density', 'POST', {
           density: next,
-          message: result.message,
+          ...(projectRoot !== null && projectRoot.length > 0 ? { projectRoot } : {}),
         });
-      }
-    })();
-  }, []);
+        if (!result.ok) {
+          reportKeyed(`density-save-failed:${next}`, 'density-save-failed', {
+            density: next,
+            projectRoot,
+            message: result.message,
+          });
+        }
+      })();
+    },
+    [],
+  );
 
   /** 改输出卡字号：收敛到可用档位并记住（纯界面偏好，不发请求）。 */
   const changeOutputFont = React.useCallback((next: number): void => {
@@ -3958,7 +4001,8 @@ function FloatingBarHost(props: HostProps): React.ReactElement | null {
         const again = await pullState(cwd, sessionId ?? null);
         if (again.ok) {
           setState(again);
-          applyPolledDensity(again.layout.density);
+          // 密度按项目带回：把这一轮的焦点项目一并交给采纳逻辑（切项目时旧待确认作废）。
+          applyPolledDensity(again.layout.density, again.focused?.projectRoot ?? null);
           settleAutoPin(again);
           return again;
         }
@@ -3966,7 +4010,7 @@ function FloatingBarHost(props: HostProps): React.ReactElement | null {
       }
     }
     setState(result);
-    applyPolledDensity(result.layout.density);
+    applyPolledDensity(result.layout.density, result.focused?.projectRoot ?? null);
     settleAutoPin(result);
     return result;
   }, [ctx, sessionId, applyPolledDensity]);
@@ -4078,7 +4122,7 @@ function FloatingBarHost(props: HostProps): React.ReactElement | null {
       onClosePanel={() => setPanel('none')}
       lastError={lastError}
       onOpenOverflow={() => setPanel('overflow')}
-      onSetDensity={commitDensity}
+      onSetDensity={(next) => commitDensity(next, state.focused?.projectRoot ?? null)}
       outputFont={outputFont}
       onOutputFont={changeOutputFont}
       onOpenAdd={() => setPanel(panel === 'add' ? 'none' : 'add')}
@@ -4103,11 +4147,23 @@ function FloatingBarHost(props: HostProps): React.ReactElement | null {
       hostVersion={state.pluginVersion}
       configSource={state.configSource}
       onReorder={async (order) => {
-        await call('/reorder', 'POST', { order });
+        // 顺序也按项目存：不带 projectRoot 会写成"所有项目"的那份，当前项目不受影响。
+        await call('/reorder', 'POST', {
+          order,
+          ...(state.focused?.projectRoot !== undefined && state.focused.projectRoot !== null
+            ? { projectRoot: state.focused.projectRoot }
+            : {}),
+        });
         await pull();
       }}
       onPin={async (entry, pinned) => {
-        await call('/button', 'POST', { entry, pinned });
+        await call('/button', 'POST', {
+          entry,
+          pinned,
+          ...(state.focused?.projectRoot !== undefined && state.focused.projectRoot !== null
+            ? { projectRoot: state.focused.projectRoot }
+            : {}),
+        });
         await pull();
       }}
       onCreateTask={async (input, button) => {
@@ -4124,6 +4180,8 @@ function FloatingBarHost(props: HostProps): React.ReactElement | null {
         const pinned = await call('/button', 'POST', {
           entry: result.entry,
           pinned: true,
+          // 外观覆盖按项目存（钉条 + 图标/分组一次写完，写进当前项目那一格）。
+          projectRoot: root,
           ...(button.icon !== undefined ? { icon: button.icon } : {}),
           ...(button.group !== undefined ? { group: button.group } : {}),
         });
