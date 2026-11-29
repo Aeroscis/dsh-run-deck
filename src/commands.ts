@@ -124,7 +124,9 @@ export function createRunDeckCommand(deps: CommandDeps): DshCommandDefinition {
 
   function listText(): TaskResult {
     const projects = manager.listProjects();
-    const runs = manager.listRuns();
+    // 只要还在跑的：`listRuns()` 是全部记录（含已结束的），标题写着"进行中"
+    // 就不能把历史一起列出来——早先这里跟界面上的 ⚙ 面板是同一个毛病。
+    const runs = manager.listRuns().filter((run) => run.status !== 'exited');
     const warnings = manager.getWarnings();
     const warn = warnings.length > 0 ? `\n\n⚠️ ${warnings.join('\n⚠️ ')}` : '';
 
@@ -154,7 +156,6 @@ export function createRunDeckCommand(deps: CommandDeps): DshCommandDefinition {
         : `\n\n进行中的 run：\n${runs
             .map((run) => `  • ${statusLabel(run)} ${run.label}　[runId: ${run.runId}]`)
             .join('\n')}`;
-
     return {
       kind: 'success',
       text: `📋 Run Configuration\n\n${body}${runsText}\n\n跑：/run-deck run <id>${warn}`,

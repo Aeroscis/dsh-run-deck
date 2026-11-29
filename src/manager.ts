@@ -147,6 +147,17 @@ const CATALOG_RETRY_MS = 5000;
 const TAIL_LINES = 200;
 
 /**
+ * 内存里保留多少条**已结束**的 run 记录。
+ *
+ * 记录里带着最多 200 行输出尾巴，而 `/state` 每 2.5 秒把**全部**记录一起推给界面。
+ * 早先这个 Map 只增不删，于是点几次按钮就留几条：界面上 ⚙ 的「进行中的运行」越堆越多
+ * （实测 5 条同名的 `Cteno · debug · exited`，被当成"明明没在跑却还显示在跑"），
+ * 每轮轮询的响应体也跟着长。留最近这么几条足够回答"刚才那条怎么样"；
+ * 更早的全文日志仍在 `<dataDir>/logs/` 下，只是不能再按 runId 查了。
+ */
+const KEEP_FINISHED_RUNS = 20;
+
+/**
  * 启动自动跑等服务物化的重试节奏：每 3 秒试一次、最多 10 次（约 30 秒）。
  * 启动那刻 `subprocess` / `workspaceRegistry` 常常还没在本 fiber 作用域里
  * （README §1 的已知事实），等一会儿它们就来了；30 秒还不在说明真的没有。
@@ -267,7 +278,14 @@ function failure(code: string, message: string, hint?: string): ApiError {
 }
 
 export class RunDeckManager {
-  private readonly warnings: string[] = [];
+  /**
+   * 全部告警（跨项目 + 插件级）。
+   *
+   * 每条带上它属于哪个项目（`projectRoot`，插件级的没有），因为界面上有两种
+   * 作用域：⚙ 面板是工作区级，只该看到本工作区的告警；官方设置页那一条是全局
+   * 总览，才看全部。只存字符串的话"这条属于谁"就永久丢了，前端只能靠前缀猜。
+   */
+  private readonly warnings: Array<{ message: string; projectRoot?: string }> = [];
 
   /** 内存里的 run 记录；只在本进程有效（没有 run.json 那种需要跨进程共享的状态）。 */
   private readonly runs = new Map<string, RunRecord>();
@@ -475,12 +493,36 @@ export class RunDeckManager {
     }
   }
 
-  recordWarning(message: string): void {
-    if (!this.warnings.includes(message)) this.warnings.push(message);
+  /**
+   * 记一条告警。
+   *
+   * @param projectRoot 这条属于哪个项目；缺省 = 插件级（数据目录不可用、读工作区
+   *                    列表失败这类），它不出现在任何工作区的面板里。
+   */
+  recordWarning(message: string, projectRoot?: string): void {
+    if (this.warnings.some((warning) => warning.message === message)) return;
+    this.warnings.push(projectRoot === undefined ? { message } : { message, projectRoot });
   }
 
+  /** 全部告警（跨项目 + 插件级）的文案。 */
   getWarnings(): string[] {
-    return [...this.warnings];
+    return this.warnings.map((warning) => warning.message);
+  }
+
+  /**
+   * **某个项目**的告警文案（插件级的不会出现在这里）。
+   *
+   * ⚙ 是工作区级面板：把别的项目的清单错误、或"数据目录写不进去"这种插件级故障
+   * 混进来，会让人以为是这个项目坏了。
+   */
+  getWarningsFor(projectRoot: string): string[] {
+    const trimmed = projectRoot.trim();
+    if (trimmed.length === 0) return [];
+    return this.warnings
+      .filter(
+        (warning) => warning.projectRoot !== undefined && samePath(warning.projectRoot, trimmed),
+      )
+      .map((warning) => warning.message);
   }
 
   /* ─────────────────────────── 清单 ─────────────────────────── */
@@ -520,7 +562,7 @@ export class RunDeckManager {
 
     for (const project of projects) {
       for (const warning of project.warnings) {
-        this.recordWarning(`${project.name}：${warning}`);
+        this.recordWarning(`${project.name}：${warning}`, project.root);
       }
     }
     if (roots.length === 0) {
@@ -883,7 +925,8 @@ export class RunDeckManager {
 
     const route = await resolveRunRoute(this.deps.ctx);
     if (route.ok === false) {
-      this.recordWarning(route.message);
+      // 这条是"这个工作区的这个条目跑不起来"，归到该工作区（⚙ 面板要看得见）。
+      this.recordWarning(route.message, request.projectRoot);
       this.deps.log('warn', `起「${entry.label}」失败：${route.message}`);
       return failure(route.code, route.message, route.hint);
     }
@@ -894,7 +937,7 @@ export class RunDeckManager {
       handle = await spawnRunTerminal(route.route, runEntry, commandLine, request.sessionId, request.env);
     } catch (error) {
       const message = `起终端失败：${messageOf(error)}`;
-      this.recordWarning(message);
+      this.recordWarning(message, request.projectRoot);
       this.deps.log('error', `${message}（${entry.label}）`);
       return failure(ERROR_CODES.spawn, message, '宿主没能分配 PTY；看宿主日志里的 subprocess-local 报错。');
     }
@@ -1052,7 +1095,10 @@ export class RunDeckManager {
       } catch (error) {
         // 只报一次：盘满 / 只读目录时每 800ms 刷一条日志没有意义。
         this.logWriteFailed = true;
-        this.recordWarning(`全文日志写不进 ${target}：${messageOf(error)}（运行本身不受影响）`);
+        this.recordWarning(
+          `全文日志写不进 ${target}：${messageOf(error)}（运行本身不受影响）`,
+          this.runs.get(runId)?.projectRoot,
+        );
       }
     })();
   }
@@ -1128,10 +1174,32 @@ export class RunDeckManager {
       }),
     );
     this.hooks.delete(runId);
+    this.pruneFinishedRuns();
     this.deps.log(
       'info',
       `run ${runId} 结束：${record.label}（exit=${outcome.exitCode ?? 'null'}，signal=${outcome.signal ?? 'null'}）`,
     );
+  }
+
+  /**
+   * 已结束的记录只留最近 `KEEP_FINISHED_RUNS` 条，更早的丢掉。
+   *
+   * 这是内存卫生，不是状态判断：`status !== 'exited'` 的**一条都不动**（那条可能真在跑）。
+   * 早先这个 Map 只增不删，⚙ 面板的「进行中的运行」于是把每次点过的历史全列出来，
+   * 看起来就是"明明没在运行，却堆了一屏正在运行"。
+   *
+   * 两条收尾路径（`settleRun` / `stopRun`）都要调——`stopRun` 是直接把状态改成 exited
+   * 的，不走 `settleRun`。
+   */
+  private pruneFinishedRuns(): void {
+    const finished = [...this.runs.values()]
+      .filter((record) => record.status === 'exited')
+      .sort((left, right) => right.startedAt - left.startedAt);
+    if (finished.length <= KEEP_FINISHED_RUNS) return;
+    for (const record of finished.slice(KEEP_FINISHED_RUNS)) {
+      this.runs.delete(record.runId);
+      this.hooks.delete(record.runId);
+    }
   }
 
   /* ─────────────────────────── 事件钩子（第 3 步） ─────────────────────────── */
@@ -1329,6 +1397,8 @@ export class RunDeckManager {
     this.runs.set(runId, updated);
     this.stopPolling(runId);
     this.hooks.delete(runId);
+    // 走这条路也得分一次账：`stopRun` 直接把状态改掉、不进 `settleRun`。
+    this.pruneFinishedRuns();
     this.deps.log('info', `停止 run ${runId}：${record.label}（已发 SIGINT）`);
     return { ok: true, ...updated };
   }
@@ -1446,6 +1516,7 @@ export class RunDeckManager {
         if (entry === undefined) {
           this.recordWarning(
             `${project.name}：buttons[] 指向不存在的条目「${button.entry}」，已跳过`,
+            project.root,
           );
           continue;
         }
@@ -1758,7 +1829,10 @@ export class RunDeckManager {
           try {
             await this.persistLayout(withProjectButtons(this.layoutFile, project.root, buttons));
           } catch (error) {
-            this.recordWarning(`条目已改名，但本机布局里的旧覆盖搬不过去：${String(error)}`);
+            this.recordWarning(
+              `条目已改名，但本机布局里的旧覆盖搬不过去：${String(error)}`,
+              project.root,
+            );
           }
         }
       }
@@ -1820,7 +1894,10 @@ export class RunDeckManager {
         try {
           await this.persistLayout(withProjectButtons(this.layoutFile, project.root, buttons));
         } catch (error) {
-          this.recordWarning(`条目已删除，但清不掉本地布局里的覆盖：${String(error)}`);
+          this.recordWarning(
+            `条目已删除，但清不掉本地布局里的覆盖：${String(error)}`,
+            project.root,
+          );
         }
       }
 
@@ -1940,19 +2017,34 @@ export class RunDeckManager {
     const focused = cwd === undefined ? null : this.focusProject(cwd);
     const projectRoot = focused?.projectRoot ?? null;
     const buttons = projectRoot === null ? [] : this.listButtons(projectRoot);
+    /**
+     * 按焦点项目切开 run 记录与告警。
+     *
+     * 为什么在 host 切而不是让界面自己 filter：面板是**工作区级**的（这个工作区
+     * 现在能跑什么、刚才跑成什么样），而 `runs` / `warnings` 是宿主的全局集合。
+     * 界面拿全量再筛，等于每个消费方都要记住"我这里该筛"——漏一处就会把别的
+     * 工作区的东西显示成这个工作区的。切好之后前端没有做错的余地。
+     */
+    const runs = this.listRuns();
+    const projectRuns =
+      projectRoot === null
+        ? []
+        : runs.filter((run) => samePath(run.projectRoot, projectRoot));
     return {
       ok: true,
       pluginVersion: this.deps.version,
       dataDir: this.deps.config().dataDir,
       configSource: this.deps.configSource(),
       projects,
-      runs: this.listRuns(),
+      runs,
+      projectRuns,
       buttons,
       focused,
       focusedEntries: this.focusedEntries(projectRoot),
       // 焦点项目的密度与按钮覆盖（项目层 → `*` 桶 → 全局缺省档）。
       layout: this.getLayout(projectRoot ?? undefined),
       warnings: this.getWarnings(),
+      projectWarnings: projectRoot === null ? [] : this.getWarningsFor(projectRoot),
       capabilities: this.capabilities(),
       now: Date.now(),
     };

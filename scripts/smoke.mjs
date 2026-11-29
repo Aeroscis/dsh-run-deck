@@ -977,7 +977,16 @@ function fakeRuntime(options = {}) {
     feed: (text) => output.emit(text),
     /** 让这条 PTY 的顶层进程结算（脚本自己退出）。 */
     exit: (exitCode = 0, signal = null) => outcome.resolve({ exitCode, signal }),
-    ctx: { get: (name) => (name === 'subprocess' ? subprocess : undefined) },
+    ctx: {
+      get: (name) => {
+        if (name === 'subprocess') return subprocess;
+        // 模拟"会话的 cwd 也是项目来源"：`projectRoots()` 从 sessions.list() 收根目录。
+        if (name === 'sessions' && Array.isArray(options.sessionCwds)) {
+          return { list: () => options.sessionCwds.map((cwd) => ({ header: { cwd } })) };
+        }
+        return undefined;
+      },
+    },
   };
 }
 
@@ -2946,6 +2955,87 @@ await check('state(项目根) 返回该项目的按钮，按 order 排好', asyn
   assert.equal(st.focusedEntries.length, 3);
 });
 
+await check('state()：全局记录与工作区记录分开给（projectRuns / projectWarnings 只含焦点项目）', async () => {
+  // 用户的原话："应该全都是当前工作区里的东西，全部工作区的设置……应该在官方的设置入口"。
+  // 于是 /state 一次给两份：`runs`/`warnings` 是全量（官方设置页的总览用），
+  // `projectRuns`/`projectWarnings` 只含焦点项目（⚙ 面板用）。
+  // 切分放在 host 做，前端就没有"忘了筛"的余地。
+  const { RunDeckManager } = await import(new URL('../lib/manager.js', import.meta.url));
+  const dirA = mkdtempSync(join(tmpdir(), 'run-deck-scope-a-'));
+  const dirB = mkdtempSync(join(tmpdir(), 'run-deck-scope-b-'));
+  for (const dir of [dirA, dirB]) mkdirSync(join(dir, '.dsh', 'run-deck'), { recursive: true });
+  writeFileSync(
+    join(dirA, '.dsh', 'run-deck', 'run.json'),
+    JSON.stringify({ version: '2.0.0', tasks: [{ label: 'a', id: 'a', command: 'python' }] }),
+    'utf8',
+  );
+  // B 的清单里有一个悬空按钮：这条告警归 B，不该出现在 A 的面板里。
+  writeFileSync(
+    join(dirB, '.dsh', 'run-deck', 'run.json'),
+    JSON.stringify({
+      version: '2.0.0',
+      tasks: [{ label: 'b', id: 'b', command: 'python' }],
+      buttons: [{ entry: 'ghost' }],
+    }),
+    'utf8',
+  );
+  const dataDir = mkdtempSync(join(tmpdir(), 'run-deck-scope-data-'));
+  // B 通过"会话 cwd"进入项目集合（与真实宿主同一条路）。
+  const runtime = fakeRuntime({ sessionCwds: [dirB] });
+  const manager = new RunDeckManager({
+    ctx: runtime.ctx,
+    version: '0.0.0',
+    config: () => ({ dataDir, configPath: dirA }),
+    configSource: () => 'defaults',
+    log: () => {},
+  });
+  await manager.initialize();
+  // 一条插件级告警（不属于任何工作区）
+  manager.recordWarning('插件数据目录不可用：测试');
+
+  const rootA = dirA.replaceAll('\\', '/');
+  const rootB = dirB.replaceAll('\\', '/');
+  assert.deepEqual(
+    manager.listProjects().map((project) => project.root).sort(),
+    [rootA, rootB].sort(),
+    '两个项目都要被加载',
+  );
+
+  // 在 A 里起一条 run
+  const started = await manager.startRun({ projectRoot: rootA, entryId: 'a' });
+  assert.equal(started.ok, true);
+
+  const stA = manager.state(dirA);
+  assert.equal(stA.projectRuns.length, 1, 'A 的面板只该有 A 的 run');
+  assert.equal(stA.projectRuns[0].runId, started.runId);
+  assert.equal(stA.runs.length, 1, '全量里也有一条');
+  // 插件级告警不进工作区面板
+  assert.deepEqual(stA.projectWarnings.filter((w) => w.includes('插件数据目录不可用')), []);
+  // B 的悬空按钮告警也不进 A
+  assert.deepEqual(stA.projectWarnings.filter((w) => w.includes('ghost')), []);
+
+  const stB = manager.state(dirB);
+  assert.deepEqual(stB.projectRuns, [], 'B 没有任何 run');
+  assert.equal(stB.runs.length, 1, '全量仍然是全局的');
+  assert.ok(
+    stB.projectWarnings.some((w) => w.includes('ghost')),
+    `B 的悬空按钮告警要归到 B：${JSON.stringify(stB.projectWarnings)}`,
+  );
+  assert.equal(
+    stB.projectWarnings.some((w) => w.includes('插件数据目录不可用')),
+    false,
+    '插件级告警不属于任何工作区',
+  );
+  // 没有焦点时（官方设置页那条就是这么问的）：全局有，工作区空
+  const global = manager.state();
+  assert.equal(global.runs.length, 1);
+  assert.ok(global.warnings.some((w) => w.includes('插件数据目录不可用')));
+  assert.deepEqual(global.projectRuns, []);
+  assert.deepEqual(global.projectWarnings, []);
+
+  await manager.stopRun(started.runId);
+});
+
 await check('没有 buttons[] 时自动带出全部条目（策展不是准入）', async () => {
   const { manager, root } = await makeManager({
     version: '2.0.0',
@@ -3691,6 +3781,51 @@ await check('reconcileRuns：前台进程组还在（拿得到 id）时绝不动
   const reaped = await manager.reconcileRuns();
   assert.equal(reaped, 0);
   assert.equal(manager.getRun(started.runId)?.status, 'running');
+});
+
+await check('已结束的 run 记录只留最近若干条，其余从内存里丢掉（界面不该堆出一屏"进行中"）', async () => {
+  // 用户报的现象：⚙ 面板的「进行中的运行」列着一串 `Cteno · debug · exited · exit 0`，
+  // 明明早就不在跑了。病根不止界面那一处——`runs` 这个 Map 只增不删，
+  // 每点一次按钮就多一条记录，`/state` 每 2.5 秒把它们全部推给界面。
+  const manifest = {
+    version: '2.0.0',
+    tasks: [{ label: 'debug', id: 'debug', command: 'python' }],
+  };
+  const { manager, root, runtime } = await makeManager(manifest);
+
+  const KEEP = 20; // 与 manager.ts 的 KEEP_FINISHED_RUNS 对齐
+  const total = KEEP + 5;
+  const ids = [];
+  for (let index = 0; index < total; index += 1) {
+    const started = await manager.startRun({ projectRoot: root, entryId: 'debug' });
+    assert.equal(started.ok, true, `第 ${index + 1} 次起跑应当成功：${started.message ?? ''}`);
+    ids.push(started.runId);
+    runtime.exit(0);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+
+  assert.equal(runtime.calls.spawn.length, total);
+  const kept = manager.listRuns();
+  assert.equal(kept.length, KEEP, `内存里最多留 ${KEEP} 条已结束记录，实际 ${kept.length}`);
+  // 自己退出的那条要立刻能重跑（修剪不能把"当前这条"也删掉）
+  assert.ok(kept.some((run) => run.runId === ids.at(-1)), '最近一条必须还在');
+
+  // 顺序仍按 startedAt 倒序：界面第一行是最近那条
+  for (let index = 1; index < kept.length; index += 1) {
+    assert.ok(kept[index - 1].startedAt >= kept[index].startedAt, 'listRuns 必须按 startedAt 倒序');
+  }
+
+  // 修剪只碰已结束的：正在跑的一条都不能动
+  const live = await manager.startRun({ projectRoot: root, entryId: 'debug' });
+  assert.equal(live.ok, true);
+  for (let index = 0; index < 3; index += 1) {
+    runtime.exit(0);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.ok(
+      manager.listRuns().some((run) => run.runId === live.runId),
+      `正在跑的 ${live.runId} 被当成历史删掉了`,
+    );
+  }
 });
 
 await check('单次运行的 env 叠在 options.env 之上（不写回清单，只影响这一次）', async () => {

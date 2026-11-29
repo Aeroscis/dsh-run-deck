@@ -668,6 +668,243 @@ await (async () => {
     assert.deepEqual(editCalls, ['piscellum/client'], '点「编辑」要带上那一行的 entry id');
   });
 
+  /* ── 交互级：⚙ 面板里 run 记录的分组 ── */
+
+  await check('⚙ 面板：只有 `exited` 才进「最近结束」，标题写着"进行中"的那段绝不列历史', () => {
+    // 用户报的现象：面板上「进行中的运行」下面列着一串 `Cteno · debug · exited · exit 0`，
+    // "明明没在运行了"。两条独立的毛病：界面不过滤（全量铺出来），宿主也从不清记录。
+    const runs = [
+      { runId: 'r1', projectRoot: 'D:/p', entryId: 'a', label: '还在跑的服务', status: 'running', startedAt: 300 },
+      { runId: 'r2', projectRoot: 'D:/p', entryId: 'b', label: '刚结束的一次', status: 'exited', startedAt: 200, exitCode: 0 },
+      { runId: 'r3', projectRoot: 'D:/p', entryId: 'c', label: '更早结束的一次', status: 'exited', startedAt: 100, exitCode: 1 },
+    ];
+    const m = mountInteractions('SettingsPanel', { ...baseBarProps, runs });
+
+    // 段落标题都在（中英各一份）
+    for (const key of ['settingsRuns', 'settingsNoRuns', 'settingsFinishedRuns']) {
+      assert.ok(Object.keys(x.ZH).includes(key), `ZH 缺 ${key}`);
+      assert.ok(Object.keys(x.EN).includes(key), `EN 缺 ${key}`);
+    }
+    // 说明性文案**不要**：段名 + 每行末尾的状态已经把话说完了，
+    // 再加一句"这些都跑完了""输出在哪看"是纯重复（用户明确删掉过）。
+    for (const key of ['settingsFinishedHint', 'settingsRunOutputHint']) {
+      assert.equal(Object.keys(x.ZH).includes(key), false, `ZH 不该再有 ${key}`);
+      assert.equal(Object.keys(x.EN).includes(key), false, `EN 不该再有 ${key}`);
+    }
+
+    // 「进行中」与「最近结束」两段都要真的画出那几行（先前是整块铺出来、不分段）
+    const labels = m
+      .inTree(m.tree, (node) =>
+        typeof node.props?.className === 'string' && node.props.className.split(/\s+/u).includes('__ru_runLabel'),
+      )
+      .map((node) => m.buttonText(node))
+      .filter((text) => text.length > 0);
+    assert.ok(labels.includes('还在跑的服务'), '进行中的那条要列出来');
+    assert.ok(labels.includes('刚结束的一次'), '已结束的也要能看到');
+    assert.ok(labels.includes('更早结束的一次'));
+
+    // 关键断言：`exited` 那两行的**状态文字**不能出现在「进行中」那段之下。
+    // 段标题的顺序就是分组边界：`settingsRuns` 之后、`settingsFinishedRuns` 之前的文案
+    // 里不许有 exited。
+    const flat = m.buttonText({ children: m.tree.children });
+    const activeStart = flat.indexOf(x.ZH.settingsRuns);
+    const finishedStart = flat.indexOf(x.ZH.settingsFinishedRuns);
+    assert.ok(activeStart >= 0, '「进行中的运行」这段标题没画出来');
+    assert.ok(finishedStart > activeStart, '「最近结束」要排在「进行中」之后');
+    const activeSection = flat.slice(activeStart, finishedStart);
+    assert.ok(activeSection.includes('还在跑的服务'), '进行中的那条要在「进行中」段里');
+    assert.equal(activeSection.includes('刚结束的一次'), false, '已结束的不许混在「进行中」段里');
+    assert.equal(activeSection.includes('exited'), false, '「进行中」段里出现 exited 就是没过滤干净');
+    assert.ok(
+      flat.slice(finishedStart).includes('刚结束的一次'),
+      '「最近结束」段里要列已退出那条',
+    );
+  });
+
+  await check('⚙ 面板只做索引：一行「项目 / 按钮 / 状态」，绝不把输出抄进来', () => {
+    // 用户的原话：这些运行"直接说是哪个工作区哪个按钮不行吗"。
+    // 面板列的是**跨项目**的全部记录，所以光写 `debug` 分不清是哪个工作区的。
+    const runs = [
+      {
+        runId: 'r1',
+        projectRoot: 'D:\\Flora\\ProgramProjects\\cteno',
+        entryId: 'debug',
+        label: 'debug',
+        status: 'exited',
+        startedAt: 300,
+        exitCode: 0,
+        // 故意带一屏输出：它**不该**出现在面板里
+        tail: ['[Cteno] 窗口地址: ctenod 托管的前端（生产形态）', '[Cteno] 启动 ctenod (127.0.0.1:7200) ...'],
+      },
+    ];
+    const m = mountInteractions('SettingsPanel', { ...baseBarProps, runs });
+    const flat = m.buttonText({ children: m.tree.children });
+
+    // 项目名要出现（从路径最后一段取，反斜杠也要认）
+    assert.ok(flat.includes('cteno'), `行里要写清是哪个工作区（实际：${flat}）`);
+    // 按钮名要出现
+    assert.ok(flat.includes('debug'), '行里要写清是哪个按钮');
+    // 状态要是**人话**（走字典），不是裸的 `exited`
+    assert.ok(flat.includes(x.ZH.exited), '状态要用人话（走 t(run.status)）');
+
+    // 输出不许抄进来：这两句是 cteno 脚本自己的输出，属于悬浮卡的地盘
+    assert.equal(flat.includes('窗口地址'), false, '⚙ 面板把 run 的输出抄进来了');
+    assert.equal(flat.includes('127.0.0.1:7200'), false, '⚙ 面板把 run 的输出抄进来了');
+
+    // 也不许再用那条 pre 样式（早先每条都挂一段 `.__ru_runTail`）
+    const tails = m.inTree(m.tree, (node) =>
+      typeof node.props?.className === 'string' && node.props.className.split(/\s+/u).includes('__ru_runTail'),
+    );
+    assert.equal(tails.length, 0, '面板里不该再有输出块');
+
+    // 也不许补一句说明性文字：段名 + 每行状态已经把话说完了
+    assert.equal(flat.includes('悬停'), false, '面板里不该再有"输出在哪看"的说明');
+    assert.equal(flat.includes('跑完了'), false, '面板里不该再有"这些都跑完了"的说明');
+  });
+
+  await check('projectNameOf：Windows / POSIX 路径与结尾斜杠都取到最后一段', () => {
+    assert.equal(x.projectNameOf('D:\\Flora\\ProgramProjects\\cteno'), 'cteno');
+    assert.equal(x.projectNameOf('D:/Flora/ProgramProjects/cteno'), 'cteno');
+    assert.equal(x.projectNameOf('D:/Flora/ProgramProjects/cteno/'), 'cteno');
+    assert.equal(x.projectNameOf('D:\\Flora\\ProgramProjects\\cteno\\\\'), 'cteno');
+    assert.equal(x.projectNameOf('cteno'), 'cteno');
+  });
+
+  await check('sameProjectPath：旧宿主没有 projectRuns 时按焦点项目自己筛（大小写 / 斜杠不敏感）', () => {
+    assert.equal(x.sameProjectPath('D:\\a\\b', 'd:/a/b'), true);
+    assert.equal(x.sameProjectPath('D:/a/b/', 'D:/a/b'), true);
+    assert.equal(x.sameProjectPath('D:/a/b', 'D:/a/c'), false);
+    assert.equal(x.sameProjectPath(' D:/a/b ', 'D:/a/b'), true);
+  });
+
+  await check('⚙ 面板：没有 run 时两段都给空态，不画空表格', () => {
+    const m = mountInteractions('SettingsPanel', { ...baseBarProps, runs: [] });
+    const flat = m.buttonText({ children: m.tree.children });
+    assert.ok(flat.includes(x.ZH.settingsNoRuns), '没有进行中的 run 要给出空态文案');
+    assert.equal(flat.includes(x.ZH.settingsFinishedRuns), false, '一条记录都没有时不该出现「最近结束」段');
+  });
+
+  await check('⚙ 面板只放本工作区的东西：宿主能力 / 版本 / 配置来源 / 数据目录一条都不出现', () => {
+    // 用户的要求："应该全都是当前工作区里的东西，全部工作区的设置……应该在官方的设置入口"。
+    // 这些是插件级 / 全局信息，归官方设置页那一条（GlobalSettingsSection）。
+    const m = mountInteractions('SettingsPanel', {
+      ...baseBarProps,
+      runs: [
+        { runId: 'r1', projectRoot: 'D:/p', entryId: 'a', label: '本工作区的任务', status: 'running', startedAt: 1 },
+      ],
+    });
+    const flat = m.buttonText({ children: m.tree.children });
+    for (const key of ['settingsCapability', 'settingsSubprocess', 'settingsHost', 'settingsClient', 'settingsSource', 'settingsDataDir']) {
+      assert.equal(flat.includes(x.ZH[key]), false, `⚙ 面板里不该出现 ${key}（那是全局的）`);
+    }
+    // 本工作区的东西还在
+    assert.ok(flat.includes('D:/p'), '项目根目录要在');
+    assert.ok(flat.includes('本工作区的任务'), '本工作区的 run 要在');
+  });
+
+  await check('官方设置页那一条：默认密度 / 工作区 / 全部运行 / 全部告警 / 诊断都在', () => {
+    const state = {
+      ok: true,
+      pluginVersion: '9.9.9',
+      dataDir: 'C:/Users/x/.dsh/plugin-data/dsh-run-deck',
+      configSource: 'defaults',
+      projects: [
+        { root: 'D:/a', name: 'a', entries: [{ id: 'x' }], warnings: [] },
+        { root: 'D:/b', name: 'b', entries: [], warnings: [] },
+      ],
+      // 跨工作区：两条来自不同项目
+      runs: [
+        { runId: 'r1', projectRoot: 'D:/a', entryId: 'x', label: '甲的运行', status: 'running', startedAt: 2 },
+        { runId: 'r2', projectRoot: 'D:/b', entryId: 'y', label: '乙的运行', status: 'exited', startedAt: 1, exitCode: 1 },
+      ],
+      projectRuns: [],
+      buttons: [],
+      focused: null,
+      focusedEntries: [],
+      layout: { buttons: {}, density: 'compact' },
+      warnings: ['插件数据目录不可用：测试'],
+      projectWarnings: [],
+      capabilities: { subprocess: true, webServer: true, commands: true, settings: true, canOpenPath: false },
+      now: 1,
+    };
+    const chosen = [];
+    const tree = x.renderGlobalSettingsBody(state, { t: zh }, {
+      onChooseDensity: (next) => chosen.push(next),
+      busy: false,
+      error: null,
+    });
+    const toText = (node) => {
+      const out = [];
+      const walk = (value) => {
+        if (value === null || value === undefined) return;
+        if (Array.isArray(value)) { value.forEach(walk); return; }
+        if (typeof value === 'string') { out.push(value); return; }
+        if (typeof value === 'object') walk(value.children);
+      };
+      walk(node.children);
+      // 拼接**不带分隔符**：`v{version}` 在树里是两段文本，带空格会变成 "v 9.9.9"
+      return out.join('');
+    };
+    const flat = toText(tree);
+
+    // 默认密度：当前档位是 compact，而且三颗选项都在
+    for (const key of ['densityFull', 'densityCompact', 'densityIcon']) {
+      assert.ok(flat.includes(x.ZH[key]), `缺密度选项 ${key}`);
+    }
+    assert.ok(flat.includes(x.ZH.settingsDefaultDensity), '要有「默认按钮密度」这一段');
+
+    // 工作区列表**不要**：只读、不能点，侧边栏本来就列着工作区，
+    // 跨工作区的运行记录也已经带着项目胶囊（用户问"这是做啥的"，结论是没必要）。
+    for (const key of ['settingsGlobalProjects', 'settingsGlobalNoProjects', 'settingsGlobalNoEntries']) {
+      assert.equal(Object.keys(x.ZH).includes(key), false, `ZH 不该再有 ${key}`);
+      assert.equal(Object.keys(x.EN).includes(key), false, `EN 不该再有 ${key}`);
+    }
+    assert.equal(flat.includes(x.ZH.settingsGlobalRuns), true, '「全部运行」这一段要在');
+    assert.equal(
+      flat.includes('D:/b'),
+      false,
+      '没有运行记录的工作区不该被列出来——它的路径只可能来自那份没用的工作区清单',
+    );
+
+    // 全部运行：跨工作区两条都在，且带项目胶囊
+    assert.ok(flat.includes('甲的运行'), 'A 的运行要在全局总览里');
+    assert.ok(flat.includes('乙的运行'), 'B 的运行要在全局总览里');
+
+    // 全部告警
+    assert.ok(flat.includes('插件数据目录不可用'), '全局告警要在');
+
+    // 诊断：数据目录 / 配置来源 / 能力 / 两个版本
+    assert.ok(flat.includes(state.dataDir), '数据目录要在');
+    assert.ok(flat.includes('defaults'), '配置来源要在');
+    assert.ok(flat.includes(x.ZH.settingsSubprocess), '宿主能力要在');
+    assert.ok(flat.includes('v9.9.9'), 'host 版本要在');
+    assert.ok(flat.includes(`v${x.CLIENT_VERSION}`), 'client 版本要在');
+
+    // 点默认密度会回调（写的是全局缺省档，不带 projectRoot）
+    const buttons = [];
+    const collectButtons = (value) => {
+      if (value === null || value === undefined) return;
+      if (Array.isArray(value)) { value.forEach(collectButtons); return; }
+      if (typeof value !== 'object') return;
+      if (value.type === 'button') buttons.push(value);
+      collectButtons(value.children);
+    };
+    collectButtons(tree);
+    const iconOption = buttons.find((node) => node.children?.some?.((child) => child === x.ZH.densityIcon) || String(node.children).includes(x.ZH.densityIcon));
+    assert.ok(iconOption, '没找到「仅图标」那颗密度钮');
+    iconOption.props.onClick();
+    assert.deepEqual(chosen, ['icon'], '点密度钮要带着那一档回调');
+  });
+
+  await check('官方设置页那一条：还没拿到数据时给「读取中」，不抛错', () => {
+    const m = mountInteractions('GlobalSettingsSection', { runtime: { t: zh } });
+    // 假 React 的 useEffect 是空实现，所以这里看到的就是"首帧"状态
+    const flat = m.buttonText({ children: m.tree.children });
+    assert.ok(flat.includes(x.ZH.settingsLoading), `没数据时要给读取中（实际：${flat}）`);
+    assert.equal(typeof x.RunDeckMark, 'function', '设置页导航图标组件要在');
+    assert.equal(typeof x.GlobalSettingsSection, 'function', '设置页那一条要在');
+  });
+
   /* ── 交互级：编辑面板 ── */
 
   await check('编辑面板：预填清单原样字段、保存调 onUpdateTask(旧id, input)、改 id 成功后提示', async () => {
