@@ -38,6 +38,11 @@
  *      会终止（`spawnTerminal` 的 handle 在服务里登记）；我们额外在停止时先发 SIGINT，
  *      让脚本自己的清理处理器先跑。
  */
+import { randomBytes } from 'node:crypto';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import { ERROR_CODES, type ResolvedEntry, type RunRecord, type RunStatus } from './types.js';
 
 export interface ExecCapability {
@@ -187,6 +192,91 @@ const PTY_ROWS = 30;
 const TERMINATE_GRACE_MS = 3000;
 
 /**
+ * Windows 上为什么把命令行写进一个临时 `.bat` 再执行。
+ *
+ * 这一条是实测出来的，不是猜的：`cmd /d /s /c "<命令行>"` 把整条命令当**一个** argv
+ * 交给 node-pty，而 node-pty 的 `argsToCommandLine()` 会再给这个含空白的参数加一层引号、
+ * 并把里面的每个 `"` 转义成 `\"`（MSVC 规则）。于是进程实际收到的是
+ *
+ *     cmd.exe /d /s /c "python p.py \"two words\""
+ *
+ * `cmd` 只剥掉最外那一层，`\"two words\"` 原样进了 argv——python 拿到的是
+ * `["\"two", "words\""]` 两个参数，而不是一个 `two words`。实测：
+ *   - 任何**含空格的参数或值**都会坏（`--out "C:/My Dir/a.js"`、`-Value "a b"`）
+ *   - `powershell -Command "Get-ChildItem | …"` 直接 parse error
+ * 这不是本插件这次改动引入的：`renderCommandLine` 一直这么写，所以"参数里带空格"
+ * 从第一版起就没真正跑通过（只是多数启动脚本刚好没有这种参数，没被发现）。
+ *
+ * 修法只有一条真正的出路：**不让引号穿过那一层转义**。把命令行写进一个临时 `.bat`，
+ * 让 node-pty 只传一个不含空白的路径（`run-xxx.bat`），引号由 `cmd` 在**批处理内部**
+ * 按普通规则解析。实测这样 `"two words"`、`-Command "… | …"` 都能原样到达子进程。
+ *
+ * 代价与处理：
+ *   - 每次运行留一个 `.bat`（小文件），跑完就删；宿主被强杀时留的残渣由启动时的
+ *     `sweepCommandScripts()` 清掉（见下）。
+ *   - `%VAR%` 在批处理里会被展开（和 `cmd /c` 一样，符合 `type: shell` 语义）。
+ *   - 退出码靠 `exit /b %ERRORLEVEL%` 透传，`handle.done` 的 exitCode 仍是脚本自己的。
+ */
+async function writeCommandScript(
+  commandLine: string,
+): Promise<{ script: string; cleanup: () => void } | undefined> {
+  try {
+    // 落在系统临时目录而不是项目里：这些 .bat 是执行的一次性产物，不该出现在用户仓库
+    // （`.dsh/` 整目录常被提交，多出一堆 run-<hex>.bat 会被当成垃圾）。
+    const dir = join(tmpdir(), 'dsh-run-deck');
+    await mkdir(dir, { recursive: true });
+    const script = join(dir, `run-${randomBytes(6).toString('hex')}.bat`);
+    // `@echo off` 免得把命令行本身回显进输出；末尾显式透传退出码。
+    // 用 CRLF：cmd 对只带 LF 的 .bat 会把整个文件当成一行。
+    const body = `@echo off\r\n${commandLine.replace(/[\r\n]+/gu, ' ')}\r\nexit /b %ERRORLEVEL%\r\n`;
+    await writeFile(script, body, 'utf8');
+    return {
+      script,
+      cleanup: () => {
+        // 删不掉不是错误：临时文件不影响下一次运行（文件名带随机尾巴）。
+        void rm(script, { force: true }).catch(() => undefined);
+      },
+    };
+  } catch {
+    // 临时目录不可写就退回老路：引号会坏，但命令仍然跑得起来。
+    return undefined;
+  }
+}
+
+/**
+ * 清掉上一次宿主进程留下的临时 `.bat`。
+ *
+ * 正常路径上每个脚本在 `handle.done` 落定后就被删掉（见 `spawnRunTerminal`）；
+ * 但宿主崩溃 / 被强杀时来不及删，而"每次运行留一个几十字节的小文件"攒久了也是垃圾。
+ * 启动时扫一遍插件自己的临时目录，把一小时前的清掉——阈值的意义是**不碰正在跑的**
+ * （一个 run 活过一小时仍可能在跑）。删不掉只跳过，不影响任何功能。
+ */
+export async function sweepCommandScripts(maxAgeMs = 60 * 60 * 1000): Promise<number> {
+  const dir = join(tmpdir(), 'dsh-run-deck');
+  let removed = 0;
+  try {
+    const { readdir, stat } = await import('node:fs/promises');
+    const names = await readdir(dir);
+    const deadline = Date.now() - maxAgeMs;
+    for (const name of names) {
+      if (!name.endsWith('.bat')) continue;
+      const file = join(dir, name);
+      try {
+        const stats = await stat(file);
+        if (stats.mtimeMs > deadline) continue;
+        await rm(file, { force: true });
+        removed += 1;
+      } catch {
+        /* 单个文件删不掉不影响其余 */
+      }
+    }
+  } catch {
+    /* 目录还不存在 = 无事可做 */
+  }
+  return removed;
+}
+
+/**
  * 开一条 PTY 把这条 entry 跑起来。
  *
  * @returns 宿主的终端句柄（停止 / 读输出 / 退出判定都按它来）。
@@ -196,14 +286,22 @@ export async function spawnRunTerminal(
   entry: ResolvedEntry,
   commandLine: string,
   sessionId: string | undefined,
+  /** 本次运行临时叠加的环境变量（`run` 的 `env`；不写进清单，只影响这一次）。 */
+  runEnv?: Record<string, string>,
 ): Promise<DshSubprocessTerminalHandle> {
   // `options.env` 是叠加而不是替换：subprocess-local 的 childEnv 会把它与宿主环境
   // 合并（Windows 上按大小写不敏感去重），所以这里只递"要改的那几个键"。
-  const env: Record<string, string> = { ...entry.env };
+  // 本次运行的 `runEnv` 排在最后：它是调用方对这一次的显式覆盖，优先级高于清单。
+  const env: Record<string, string> = { ...entry.env, ...runEnv };
   if (sessionId !== undefined && sessionId.length > 0) env.DSH_SESSION_ID = sessionId;
 
-  return route.subprocess.spawnTerminal({
-    argv: [route.shell, ...route.shellArgs, commandLine],
+  // Windows：改用临时 .bat 承载命令行，绕开 node-pty 对引号的二次转义（见上面那段说明）。
+  const script = route.platform === 'windows' ? await writeCommandScript(commandLine) : undefined;
+  /** 交给 shell 的那一段：有脚本文件就是它的路径，否则是整条命令行。 */
+  const tail = script === undefined ? commandLine : script.script;
+
+  const handle = await route.subprocess.spawnTerminal({
+    argv: [route.shell, ...route.shellArgs, tail],
     cwd: entry.cwd,
     cols: PTY_COLS,
     rows: PTY_ROWS,
@@ -214,6 +312,9 @@ export async function spawnRunTerminal(
     graceMs: TERMINATE_GRACE_MS,
     ...(Object.keys(env).length > 0 ? { env } : {}),
   });
+  // 脚本文件在进程结算后删掉（`done` 落定即任务结束，输出已经读完）。
+  if (script !== undefined) void handle.done.then(script.cleanup, script.cleanup);
+  return handle;
 }
 
 /** 给前台进程组投一个信号（停止的首选：让脚本自己的清理处理器跑）。 */

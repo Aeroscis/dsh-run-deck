@@ -1,7 +1,7 @@
 /**
  * dsh-run-deck — `/run-deck` 命令（host 侧）。
  *
- * `/run-deck [list | run <id> | stop <runId> | rerun <runId> | path | help]`
+ * `/run-deck [list | validate | run <id> | stop <runId> | rerun <runId> | path | help]`
  *
  * 定位：浮动按钮条是给人点的界面，命令是**同一个动作的另一个入口**——
  * 脚本化、跨 profile 查看、不方便点鼠标的时候。两边调的是同一个 manager，
@@ -80,8 +80,8 @@ export function createRunDeckCommand(deps: CommandDeps): DshCommandDefinition {
   return {
     name: 'run-deck',
     description:
-      'Run Configuration：列出 / 跑 / 停 / 重跑 .dsh/run-deck/run.json 里声明的条目（词汇表同 VS Code tasks.json）',
-    input: { hint: '[list | run <id> | stop <runId> | rerun <runId> | path | help]' },
+      'Run Configuration：列出 / 检查 / 跑 / 停 / 重跑 .dsh/run-deck/run.json 里声明的条目（词汇表同 VS Code tasks.json）',
+    input: { hint: '[list | validate | run <id> | stop <runId> | rerun <runId> | path | help]' },
     async handler(invocation) {
       try {
         await ready;
@@ -103,6 +103,9 @@ export function createRunDeckCommand(deps: CommandDeps): DshCommandDefinition {
       case 'list':
       case 'ls':
         return listText();
+      case 'validate':
+      case 'check':
+        return validateText();
       case 'run':
         return runText(rest.join(' '), sessionId);
       case 'stop':
@@ -259,11 +262,37 @@ export function createRunDeckCommand(deps: CommandDeps): DshCommandDefinition {
     };
   }
 
+  /**
+   * `/run-deck validate`：手改清单之后的第一件事。
+   *
+   * 存在的理由与工具的 `action=validate` 一样：字段拼错、正则写坏、`buttons[]` 指向不存在的
+   * 条目时，界面上只是"按钮永远转圈"或"那一条不见了"——没有任何一条线索说得出是哪一行。
+   * 这里把读清单时攒下的告警原话摆出来。
+   */
+  function validateText(): TaskResult {
+    const report = manager.validate();
+    const noManifest = report.projects.filter((project) => project.configFile === undefined);
+
+    const head = `🩺 清单检查：${report.projects.length} 个项目、${report.totalEntries} 个可用条目`;
+    const body =
+      report.warnings.length === 0
+        ? '没有发现告警。'
+        : `${report.warnings.length} 条告警：\n${report.warnings.map((warning) => `  ⚠ ${warning}`).join('\n')}`;
+    const tail =
+      noManifest.length === 0
+        ? ''
+        : `\n\n这些目录还没有清单（点浮动条上的 + 可以建第一条）：\n${noManifest
+            .map((project) => `  • ${project.root}`)
+            .join('\n')}`;
+    return { kind: 'success', text: `${head}\n\n${body}${tail}` };
+  }
+
   function helpText(): string {
     return [
       '🗂 Run Configuration 命令',
       '',
       '  /run-deck list                    列出全部条目（id / 命令 / 目录）+ 进行中的 run',
+      '  /run-deck validate                检查清单并列出告警（坏 JSON、字段不对、悬空按钮）',
       '  /run-deck run <id>                跑一个条目（id 用 /run-deck list 里那个）',
       '  /run-deck stop <runId>            停掉一个 run',
       '  /run-deck rerun <runId>           停掉旧的再开新的',
@@ -274,10 +303,12 @@ export function createRunDeckCommand(deps: CommandDeps): DshCommandDefinition {
       'problemMatcher/presentation/group、inputs 的 pickString+promptString、${input:id}、',
       '${workspaceFolder}、${env:X}、runOptions.runOn: "folderOpen"（宿主启动自动跑）、',
       'serverReadyAction）。id 是跨族唯一接口；label 可重名，不能当调用名。',
+      '纯中文的 label 派生成 task-<散列>，想要可读的 id 就在清单里显式写 id。',
       '',
       '输入框上沿的浮动条显示**当前工作区**的按钮；+ 面板管排序与显隐。',
+      '每条 run 的全文输出在 <pluginDataDir>/logs/<runId>.log。',
       '',
-      '执行走终端（dsh-terminal），因为 job 派生的进程收不到 Ctrl+C/Ctrl+Break——',
+      '执行走终端（subprocess 的 PTY），因为 job 派生的进程收不到 Ctrl+C/Ctrl+Break——',
       '进程树清理挂在那两个信号上。详见 docs/blocker-findings.md。',
     ].join('\n');
   }

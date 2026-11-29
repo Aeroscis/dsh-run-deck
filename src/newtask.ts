@@ -19,7 +19,7 @@
 import { isAbsolute, join } from 'node:path';
 
 import { deriveId } from './config.js';
-import { splitCommandLine } from './manifest-edit.js';
+import { splitCommandLine, splitExplicitArgs } from './manifest-edit.js';
 import {
   ERROR_CODES,
   type ApiError,
@@ -99,7 +99,9 @@ export async function buildTaskEntry(
   if (CONTROL.test(line)) return bad('命令里不能有换行或控制字符（一条一行）');
   if (label.length > 200 || line.length > 1000) return bad('名称或命令太长');
 
-  const split = splitCommandLine(line);
+  const split = input.args !== undefined && input.args.length > 0
+    ? splitExplicitArgs(line, input.args)
+    : splitCommandLine(line);
   if (!split.ok) return bad(split.message, '引号成对写，或者去掉引号。');
   const [command, ...args] = split.tokens;
   if (command === undefined) return bad('缺命令');

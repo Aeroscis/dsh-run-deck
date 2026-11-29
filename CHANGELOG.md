@@ -6,10 +6,50 @@
 
 ## [未发布]
 
-版本号仍是 0.1.4，尚未发布；这条改动先进仓库，等下次发版一起放出去。
+版本号仍是 0.1.4，尚未发布；这些改动先进仓库，等下次发版一起放出去。
+
+### 新增
+
+- **`action=list` 与 `action=validate`**：两个只读动作。`list` 给出每个项目里全部条目的 id、
+  命令行、是否长驻、该条目最近一次运行的状态；`validate` 用同一份数据，重点报出读清单时的告警
+  （坏 JSON、字段类型不对、`buttons[]` 指向不存在的条目）。此前工具描述里写着"先 list"，
+  但 `action` 的枚举里没有 `list`，照着描述调用会被参数校验直接打回，只能自己去翻
+  `.dsh/run-deck/run.json`——描述与实现现在对齐了。
+- **`create` 支持 `args` 数组**：给了 `args`，`command` 就只是程序名、不再按空格拆分，
+  所以 `powershell -Command "Get-ChildItem | Select-Object Name"` 这类带引号和管道的参数能原样
+  到达子进程。只有一行命令解析不了时才需要它，写清单依然是同一个文件。
+- **`create` 支持 `id` / `cwd`**：不用再建完手改 JSON 才能给条目一个可读的 id。
+- **`run` 支持 `env`**：本次运行临时叠加的环境变量（优先级高于清单里的 `options.env`），
+  只影响这一次、不写回清单。`CTENO_HOME=<临时目录>`、`PORT=5199` 这类"换一下验一验"有了入口。
+- **全文日志**：每条 run 的输出追加到 `<pluginDataDir>/logs/<runId>.log`，`run` / `logs` 的结果里
+  带 `log_file`；`logs` 接 `offset`（+ `log_chars`）可接着往后读。内存里的尾巴只有 400 行，
+  长输出（`pnpm install` 500+ 行）里真正的原因往往在中间。
 
 ### 修复
 
+- **含空格的参数一直没能真正传到子进程**：`cmd /d /s /c "<命令行>"` 把整条命令当作**一个**
+  argv 交给 node-pty，而 node-pty 的 `argsToCommandLine()` 会再给这个含空白的参数加一层引号、
+  并把里面的 `"` 转义成 `\"`。`cmd` 只剥最外那一层，于是
+  `python p.py "two words"` 的子进程实际收到 `["\"two", "words\""]` 两个参数，
+  `powershell -Command "Get-ChildItem | …"` 直接 parse error。
+  这条从第一版起就存在（多数启动脚本刚好没有带空格的参数，所以没被发现），
+  现在 Windows 上把命令行写进一个临时 `.bat` 再执行：node-pty 只传一个不含空白的路径，
+  引号由 `cmd` 在批处理内部按普通规则解析。实测 `"two words"`、`-Command "… | …"` 都能原样到达。
+  临时脚本落在 `<临时目录>/dsh-run-deck/`，进程结算后立刻删除，启动时顺带清理一小时前的残渣
+  （宿主被强杀时来不及删）。POSIX 不受影响，仍是 `<shell> -c <命令行>`。
+- **后台条目进程已退出、状态仍是 running，把重跑挡住了**：脚本自己 exit 1 之后记录犟在 running，
+  `run` 回 `[running]`，再点同一颗按钮被"已经有一个进行中的运行"拒绝，必须先 `stop` 一次才能重来；
+  界面上那颗按钮也一直转圈。原因有两条：`handle.done` 可能一直不落定（宿主先收掉 PTY 句柄），
+  或者抓手已被收走而记录没转状态。现在按两层对账：`reapStaleRuns()` 处理"抓手不在 / 已结算"，
+  `reconcileRuns()` 再问一次执行缝（`inspectForeground()` 在没进程的终端上返回 `undefined`），
+  `startRun` 前跑完整对账。探测**只在明确拿到 `undefined` 时才结算**：抛错一律当作"不知道"，
+  宁可多转一圈也不能把真在跑的服务判死。
+- **`create` 静默丢掉不认识的参数**：传 `args` 会被整段吞掉，落盘只剩 `{"command":"python"}`，
+  没有报错也没有告警。现在多余的键直接报错、点名是哪个、并列出受支持的参数；
+  `args` 不是字符串数组也报错，而不是悄悄变成"没有参数"。
+- **纯中文 label 的条目 id 全落到 `task`**：`诊断：锁与进程` 与 `构建` 都派生成 `task`，
+  第二个才变成 `task-2`，按钮和命令里分不出哪条是哪条。现在没有 ASCII 字母数字的 label
+  派生成 `task-<6 位散列>`——按 label 稳定、互不相撞；ASCII label 的派生结果不变。
 - **按钮密度与按钮覆盖是所有工作区共用的**：`layout.json` 早先把 `density` 和 `buttons`
   平铺在文件顶层，于是"紧凑/完整/仅图标"一改就是全部项目一起改，而不同项目的条目数量
   本来就不一样；`buttons` 还按 entry id 索引，`port`、`mode` 这类同名 id 在一个项目里
@@ -20,13 +60,25 @@
   它自己的覆盖，两者按字段合并）。`/density`、`/button`、`/reorder` 都接受 `projectRoot`
   来决定写给哪个项目，界面每次写回都带上当前焦点项目。
 
+### 改进
+
+- **`wait_ms` 上限从 30 秒放宽到 120 秒**：一分多钟的构建现在一次调用就能等到结果，
+  不必连调三次 `logs`。
+- 工具描述补上 `list` / `validate`、`create` 的两种命令写法与 `args` 的关系、
+  `ready_pattern` 与 `problemMatcher.background.endsPattern` 是同一件东西、
+  以及"进程退出的条目不会挡住重跑"。
+- README 的工具表补 `list` / `validate` / `args` / `id` / `env` / `offset` / `log_chars`，
+  并说明全文日志的落点。
+
 ### 变更
 
 - **`+` 面板常驻一句红字提示「不想自己填」**：教用户直接对 agent 开口那句话原先只写在
   标题旁 `?` 展开的介绍框里，不展开就看不到。现在在候选区里、紧跟「用下面的通用模板，
   或者直接自己填」之后常驻一行加粗红字（`.__ru_agentTip`，用报错红），把那句话压成一句：
   对 agent 说「帮我加一个跑 dev server 的按钮」，它会写进同一个 `run.json`；改已有条目到
-  `☰`「管理」点「编辑」，或让它直接改这个文件。长版那段仍留在 `?` 里。
+  `☰`「管理」点「编辑」，或让它直接改这个文件。`?` 里的长版（`.__ru_helpAgent`）保留原文与
+  加粗框样式，**但不染红**：红字只用在常驻位抢注意力，用户已主动点开的帮助框里再染红只会
+  稀释重点。中英两套文案都补齐（面板短版 `createHelpAgentShort` / 帮助长版 `createHelpAgent`）。
 - **新增 `screenshots.json` 与 `assets/screenshots/bar.png`**：插件市场详情页的截图，画面是输入框上方的启动条。
   声明放在本仓库，换图推自己的仓库即可、不用再提 PR；这两个文件不进 npm 包（市场从 GitHub 读取）。
 - **新增 `assets/icon-180.png` 与 `market/Aeroscis__dsh-run-deck.yml`**：集市条目的 `icon` 字段

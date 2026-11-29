@@ -17,7 +17,7 @@ import { join } from 'node:path';
 const { coerceDocument, resolveEntries, stripJsonComments, loadProject } = await import(
   new URL('../lib/projects.js', import.meta.url)
 );
-const { expandVariables } = await import(new URL('../lib/config.js', import.meta.url));
+const { expandVariables, deriveId } = await import(new URL('../lib/config.js', import.meta.url));
 const { matchReady, renderCommandLine } = await import(new URL('../lib/exec.js', import.meta.url));
 const { resolveServerReady, resolveOnReady, wouldCycle, initialHookState, observeLine } =
   await import(new URL('../lib/hooks.js', import.meta.url));
@@ -35,7 +35,7 @@ const {
   ownLayoutOf,
   SHARED_LAYOUT_KEY,
 } = await import(new URL('../lib/store.js', import.meta.url));
-const { splitCommandLine, insertTaskIntoManifestText, removeTaskFromManifestText, replaceTaskInManifestText, retargetButtonsInManifestText } = await import(
+const { splitCommandLine, splitExplicitArgs, insertTaskIntoManifestText, removeTaskFromManifestText, replaceTaskInManifestText, retargetButtonsInManifestText } = await import(
   new URL('../lib/manifest-edit.js', import.meta.url)
 );
 
@@ -368,6 +368,46 @@ await check('splitCommandLine：按引号拆成 command + args', () => {
   });
   assert.deepEqual(splitCommandLine('  npm   run   dev  '), { ok: true, tokens: ['npm', 'run', 'dev'] });
   assert.equal(splitCommandLine('npm "oops').ok, false, '引号不闭合要报错，不能猜');
+});
+
+await check('splitExplicitArgs：给了 args 时 command 不再拆分，参数原样保留（含 shell 元字符）', () => {
+  // 这一条是"带 -c 脚本的诊断条目"那类需求的核心：一行命令解析不了 `|`，
+  // 只有显式数组能让 `Get-ChildItem | Select-Object Name` 原样到达 powershell。
+  assert.deepEqual(
+    splitExplicitArgs('powershell', ['-NoProfile', '-Command', 'Get-ChildItem | Select-Object Name']),
+    { ok: true, tokens: ['powershell', '-NoProfile', '-Command', 'Get-ChildItem | Select-Object Name'] },
+  );
+  assert.deepEqual(splitExplicitArgs('python', ['-c', 'print("hi")']), {
+    ok: true,
+    tokens: ['python', '-c', 'print("hi")'],
+  });
+  // 带空白路径不需要再加引号——数组本身就是边界
+  assert.deepEqual(splitExplicitArgs('node', ['C:/My Dir/a.js']), {
+    ok: true,
+    tokens: ['node', 'C:/My Dir/a.js'],
+  });
+  // command 带空格 = 调用方把"程序 + 参数"混写了，不猜
+  const mixed = splitExplicitArgs('powershell -NoProfile', ['-c', 'x']);
+  assert.equal(mixed.ok, false);
+  assert.match(mixed.message, /只能是一个程序名/);
+  assert.equal(splitExplicitArgs('  ', ['x']).ok, false, '空 command 要拒绝');
+  assert.equal(splitExplicitArgs('node', ['a\u0000b']).ok, false, '参数里的控制字符要拒绝');
+});
+
+await check('deriveId：纯中文标签派生出 task-<散列>，稳定且互不相撞', () => {
+  const a = deriveId('诊断：锁与进程', new Set());
+  const b = deriveId('构建', new Set());
+  assert.match(a, /^task-[0-9a-f]{6}$/u, `期望 task-<hash>，实际 ${a}`);
+  assert.match(b, /^task-[0-9a-f]{6}$/u);
+  assert.notEqual(a, b, '两个不同的纯中文标签不该都落到 task');
+  // 稳定性：同一条标签在任何项目里派生同一个 id
+  assert.equal(deriveId('诊断：锁与进程', new Set()), a);
+  // ASCII 标签行为不变
+  assert.equal(deriveId('构建 (debug)', new Set()), 'debug');
+  assert.equal(deriveId('Web Dev!', new Set()), 'web-dev');
+  // 撞了仍然追加序号
+  const taken = new Set([a]);
+  assert.equal(deriveId('诊断：锁与进程', taken), `${a}-2`);
 });
 
 await check('insertTaskIntoManifestText：追加 task 且原样保留注释与已有条目', () => {
@@ -844,8 +884,8 @@ function fakeHost(entries) {
     calls,
     host: {
       listEntries: () => entries,
-      run: async (projectRoot, entryId) => {
-        calls.push({ kind: 'run', projectRoot, entryId });
+      run: async (projectRoot, entryId, inputValues, env) => {
+        calls.push({ kind: 'run', projectRoot, entryId, ...(env !== undefined ? { env } : {}) });
         return { ok: true, runId: 'run-1', label: 'l', status: 'running' };
       },
       stop: async (runId) => {
@@ -941,8 +981,25 @@ function fakeRuntime(options = {}) {
   };
 }
 
+/**
+ * 一次 spawn 真正要执行的那条命令行。
+ *
+ * Windows 上它是写在临时 `.bat` 里的（见 exec.ts 的说明：直接当 argv 交给 node-pty，
+ * 内层引号会被转义成 `\"` 抵达子进程）；POSIX 上就是 argv 的最后一段。测试只关心
+ * "命令与参数拼成什么"，所以从这里取，两种形态都能读。
+ */
+function commandLineOf(spec) {
+  const tail = spec.argv.at(-1);
+  if (!tail.endsWith('.bat')) return tail;
+  return readFileSync(tail, 'utf8')
+    .split(/\r?\n/u)
+    .filter((line) => line.length > 0 && !line.startsWith('@echo') && !line.startsWith('exit /b'))
+    .join('\n');
+}
+
 const ENTRIES = [
-  { projectRoot: 'D:/jin', entryId: 'jin/web' },  { projectRoot: 'D:/jin', entryId: 'jin/desktop' },
+  { projectRoot: 'D:/jin', entryId: 'jin/web' },
+  { projectRoot: 'D:/jin', entryId: 'jin/desktop' },
   { projectRoot: 'D:/Ceola', entryId: 'ceola/desktop' },
 ];
 
@@ -1174,6 +1231,265 @@ await check('createToolEntry：manager 返回 ok 但没给 id 时报错（不静
   const result = await createToolEntry(noId, 'D:/jin', { label: 'dev', command: 'npm run dev' });
   assert.equal(result.ok, false);
   assert.match(result.message, /没拿到它的 id/);
+});
+
+/* ── action=create 的 args / id 入口（"参数被静默丢掉"的回归） ── */
+
+await check('action=create 收 args 数组并原样传给 manager（不再被吞掉）', async () => {
+  const fake = fakeHost(ENTRIES);
+  fake.host.create = async (projectRoot, input) => {
+    fake.calls.push({ kind: 'create', projectRoot, input });
+    return { ok: true, entryId: 'lock-probe' };
+  };
+  const result = await dispatchToolArgs(
+    {
+      action: 'create',
+      label: '诊断：锁与进程',
+      command: 'powershell',
+      args: ['-NoProfile', '-Command', 'Get-ChildItem | Select-Object Name'],
+      id: 'lock-probe',
+      project_root: 'D:/jin',
+    },
+    fake.host,
+  );
+  assert.equal(result.ok, true, String(result.message ?? ''));
+  assert.equal(result.entry_id, 'lock-probe');
+  const created = fake.calls.find((call) => call.kind === 'create');
+  assert.deepEqual(created.input.args, ['-NoProfile', '-Command', 'Get-ChildItem | Select-Object Name']);
+  assert.equal(created.input.id, 'lock-probe');
+  assert.equal(created.input.command, 'powershell');
+});
+
+await check('action=create 的 args 不是字符串数组时报错，不发起调用', async () => {
+  const fake = fakeHost(ENTRIES);
+  fake.host.create = async () => ({ ok: true, entryId: 'x' });
+  const result = await dispatchToolArgs(
+    { action: 'create', label: 'l', command: 'python', args: ['-c', 1], project_root: 'D:/jin' },
+    fake.host,
+  );
+  assert.equal(result.ok, false);
+  assert.match(result.message, /字符串数组/);
+  assert.equal(fake.calls.length, 0);
+});
+
+/* ── 陌生参数：必须报错，不能静默丢弃 ── */
+
+await check('认不出的参数直接报错（"字段被一口吞掉"的回归）', async () => {
+  const fake = fakeHost(ENTRIES);
+  const result = await dispatchToolArgs(
+    { action: 'run', entry_id: 'jin/web', arguments: ['-c', 'x'] },
+    fake.host,
+  );
+  assert.equal(result.ok, false);
+  assert.match(result.message, /arguments/);
+  assert.match(result.message, /args/, '应当指路到正确的字段名');
+  assert.equal(fake.calls.length, 0, '参数不对就不该发起任何调用');
+});
+
+await check('多个陌生参数一起点名报出来', async () => {
+  const fake = fakeHost(ENTRIES);
+  const result = await dispatchToolArgs(
+    { action: 'list', bogus: 1, other: 2 },
+    fake.host,
+  );
+  assert.equal(result.ok, false);
+  assert.match(result.message, /bogus/);
+  assert.match(result.message, /other/);
+});
+
+/* ── action=run 的单次 env ── */
+
+await check('action=run 收 env 并传进 startRun（只影响这一次）', async () => {
+  const fake = fakeHost(ENTRIES);
+  const result = await dispatchToolArgs(
+    { action: 'run', entry_id: 'jin/web', env: { CTENO_HOME: 'D:/tmp/cteno', PORT: '5199' } },
+    fake.host,
+  );
+  assert.equal(result.ok, true);
+  const run = fake.calls.find((call) => call.kind === 'run');
+  assert.deepEqual(run.env, { CTENO_HOME: 'D:/tmp/cteno', PORT: '5199' });
+});
+
+await check('action=run 不给 env 时不传这个字段（不污染清单语义）', async () => {
+  const fake = fakeHost(ENTRIES);
+  await dispatchToolArgs({ action: 'run', entry_id: 'jin/web' }, fake.host);
+  const run = fake.calls.find((call) => call.kind === 'run');
+  assert.equal(run.env, undefined);
+});
+
+/* ── action=list / validate：描述里承诺的只读入口 ── */
+
+await check('action=list 列出全部条目、命令行与最近状态（不再是"文档说有、实现里没有"）', async () => {
+  const host = {
+    listEntries: () => [
+      { projectRoot: 'D:/jin', entryId: 'jin/web' },
+      { projectRoot: 'D:/jin', entryId: 'jin/desk' },
+    ],
+    listProjects: () => [
+      {
+        root: 'D:/jin',
+        name: 'jin',
+        entries: [
+          {
+            id: 'jin/web',
+            label: '画廊',
+            commandLine: 'python gallery.py --port 5180',
+            cwd: 'D:/jin/gallery',
+            isBackground: true,
+            readyPattern: 'ready at (http://\\S+)',
+          },
+          { id: 'jin/desk', label: '桌面', commandLine: 'npm run build', cwd: 'D:/jin', isBackground: false },
+        ],
+      },
+    ],
+    listRuns: () => [
+      { runId: 'run-old', entryId: 'jin/web', projectRoot: 'D:/jin', status: 'exited', startedAt: 1 },
+      { runId: 'run-new', entryId: 'jin/web', projectRoot: 'D:/jin', status: 'running', startedAt: 5 },
+    ],
+    run: async () => ({ ok: false, message: 'n/a' }),
+    stop: async () => ({ ok: false, message: 'n/a' }),
+    rerun: async () => ({ ok: false, message: 'n/a' }),
+  };
+  const result = await dispatchToolArgs({ action: 'list' }, host);
+  assert.equal(result.ok, true);
+  assert.equal(result.entries.length, 2);
+  const web = result.entries.find((entry) => entry.entry_id === 'jin/web');
+  assert.equal(web.command_line, 'python gallery.py --port 5180');
+  assert.equal(web.is_background, true);
+  assert.equal(web.ready_pattern, 'ready at (http://\\S+)');
+  assert.equal(web.status, 'running', '取最近一次 run 的状态');
+  assert.equal(web.run_id, 'run-new');
+  // 模型看到的那段文字要真的有内容
+  const text = renderToolResult(result);
+  assert.match(text, /jin\/web/);
+  assert.match(text, /python gallery\.py/);
+  assert.match(text, /🔁/);
+});
+
+await check('action=validate 把清单告警当重点报出来（手改 JSON 写错的唯一线索）', async () => {
+  const host = {
+    listEntries: () => [{ projectRoot: 'D:/jin', entryId: 'a' }],
+    listProjects: () => [
+      { root: 'D:/jin', name: 'jin', entries: [{ id: 'a', label: 'A', commandLine: 'node a.js', cwd: 'D:/jin', isBackground: false }] },
+    ],
+    listWarnings: () => ['buttons[] 指向不存在的条目「ghost」，已跳过'],
+    run: async () => ({ ok: false, message: 'n/a' }),
+    stop: async () => ({ ok: false, message: 'n/a' }),
+    rerun: async () => ({ ok: false, message: 'n/a' }),
+  };
+  const result = await dispatchToolArgs({ action: 'validate' }, host);
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.warnings, ['buttons[] 指向不存在的条目「ghost」，已跳过']);
+  const text = renderToolResult(result);
+  assert.match(text, /ghost/);
+});
+
+await check('manager.validate：悬空 buttons[] 是"算按钮"时才发现的，体检要把按钮算一遍', async () => {
+  const { manager } = await makeManager({
+    version: '2.0.0',
+    tasks: [{ label: 'web', id: 'web', command: 'python' }],
+    buttons: [{ entry: 'web' }, { entry: 'ghost' }],
+  });
+  const report = manager.validate();
+  assert.equal(report.ok, true);
+  assert.equal(report.totalEntries, 1);
+  assert.ok(
+    report.warnings.some((warning) => warning.includes('ghost')),
+    `体检要报出悬空按钮，实际：${report.warnings.join(' / ')}`,
+  );
+});
+
+await check('action=list 支持 project_root 限定范围', async () => {
+  const host = {
+    listEntries: () => [],
+    listProjects: () => [
+      { root: 'D:/jin', name: 'jin', entries: [{ id: 'jw', label: 'W', commandLine: 'x', cwd: 'D:/jin', isBackground: false }] },
+      { root: 'D:/other', name: 'other', entries: [{ id: 'ow', label: 'O', commandLine: 'y', cwd: 'D:/other', isBackground: false }] },
+    ],
+    run: async () => ({ ok: false, message: 'n/a' }),
+    stop: async () => ({ ok: false, message: 'n/a' }),
+    rerun: async () => ({ ok: false, message: 'n/a' }),
+  };
+  const result = await dispatchToolArgs({ action: 'list', project_root: 'D:/jin' }, host);
+  assert.equal(result.entries.length, 1);
+  assert.equal(result.entries[0].entry_id, 'jw');
+});
+
+await check('action=list 在没有 listProjects 的精简宿主上退回 listEntries', async () => {
+  const fake = fakeHost(ENTRIES);
+  const result = await dispatchToolArgs({ action: 'list' }, fake.host);
+  assert.equal(result.ok, true);
+  assert.equal(result.entries.length, ENTRIES.length);
+  assert.equal(result.entries[0].entry_id, 'jin/web');
+});
+
+await check('action=list 一条都没有时说清怎么建，不空着', async () => {
+  const fake = fakeHost([]);
+  const result = await dispatchToolArgs({ action: 'list' }, fake.host);
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.entries, []);
+  assert.match(result.message, /action=create/);
+});
+
+/* ── action=logs 的全文日志 ── */
+
+await check('action=logs 带回 log_file 与读进度；offset 读出正文那一段', async () => {
+  const full = Array.from({ length: 300 }, (_, index) => `line ${index + 1}`).join('\n');
+  const host = {
+    listEntries: () => [],
+    run: async () => ({ ok: false, message: 'n/a' }),
+    stop: async () => ({ ok: false, message: 'n/a' }),
+    rerun: async () => ({ ok: false, message: 'n/a' }),
+    getRun: (runId) => ({
+      runId,
+      entryId: 'jin/web',
+      status: 'exited',
+      exitCode: 1,
+      tail: ['last line only'],
+    }),
+    readLog: async (runId, offset, maxChars) => ({
+      ok: true,
+      text: full.slice(offset, offset + maxChars),
+      offset,
+      nextOffset: Math.min(full.length, offset + maxChars),
+      size: full.length,
+      file: `D:/data/logs/${runId}.log`,
+    }),
+  };
+  const tail = await dispatchToolArgs({ action: 'logs', run_id: 'run-1', log_chars: 100 }, host);
+  assert.equal(tail.ok, true);
+  assert.equal(tail.log_file, 'D:/data/logs/run-1.log');
+  assert.equal(tail.log_size, full.length);
+  assert.equal(tail.log_offset, 0);
+  // 不带 offset：正文仍然是尾巴（常见诉求）
+  assert.equal(tail.output, 'last line only');
+
+  const mid = await dispatchToolArgs({ action: 'logs', run_id: 'run-1', offset: 500, log_chars: 100 }, host);
+  assert.equal(mid.log_offset, 500);
+  assert.equal(mid.output, full.slice(500, 600), '带 offset 时正文是该段，不是尾巴');
+
+  // 模型看到的那段文字必须写出"全文日志在哪、还能往下读多少"
+  const text = renderToolResult(tail);
+  assert.match(text, /log_file: D:\/data\/logs\/run-1\.log/);
+  assert.match(text, /offset=/);
+  // 读到底时说"已到末尾"，不要让人以为还有
+  const end = await dispatchToolArgs({ action: 'logs', run_id: 'run-1', offset: full.length, log_chars: 100 }, host);
+  assert.match(renderToolResult(end), /全文日志已读到末尾/);
+});
+
+await check('action=logs 读不到全文日志时不假装有：留下说明、尾巴照给', async () => {
+  const host = {
+    listEntries: () => [],
+    run: async () => ({ ok: false, message: 'n/a' }),
+    stop: async () => ({ ok: false, message: 'n/a' }),
+    rerun: async () => ({ ok: false, message: 'n/a' }),
+    getRun: (runId) => ({ runId, entryId: 'jin/web', status: 'exited', exitCode: 1, tail: ['boom'] }),
+    readLog: async () => ({ ok: false, message: '读不了全文日志（不存在）' }),
+  };
+  const result = await dispatchToolArgs({ action: 'logs', run_id: 'run-1' }, host);
+  assert.equal(result.ok, true);
+  assert.equal(result.output, 'boom', '尾巴不能因此丢掉');
+  assert.equal(result.log_file, undefined);
 });
 
 /* ── 模型看到的那段文字：必须有 run_id / 退出码 / 输出 ── */
@@ -3255,10 +3571,16 @@ await check('起一条 run：真的开一条 PTY（ctx.subprocess.spawnTerminal�
   assert.equal(result.status, 'running');
   assert.equal(result.pid, 4242);
   assert.equal(result.ownerSessionId, 'session-1');
-  // 执行缝收到的是**完全指定**的 argv：shell + `/d /s /c` + run.json 里渲染出的命令行
+  // 执行缝收到的是**完全指定**的 argv：shell + `/d /s /c` + 承载命令行的临时 .bat。
+  // Windows 走 .bat 是刻意的（见 exec.ts 的说明）：直接把命令行当 argv 交给 node-pty，
+  // 它会给整串再加一层引号并把内层 " 转义成 \"，cmd 只剥最外一层，于是带空格的参数
+  // 会变成两个参数。这里断言"命令行没有直接出现在 argv 里"，把那条退化守住。
   assert.equal(runtime.calls.spawn.length, 1);
   const spec = runtime.calls.spawn[0];
-  assert.deepEqual(spec.argv, ['C:/Windows/system32/cmd.exe', '/d', '/s', '/c', 'python']);
+  assert.equal(spec.argv.length, 5);
+  assert.deepEqual(spec.argv.slice(0, 4), ['C:/Windows/system32/cmd.exe', '/d', '/s', '/c']);
+  assert.match(spec.argv[4], /\.bat$/u, 'Windows 上应当交给临时 .bat，而不是裸命令行');
+  assert.equal(spec.argv.includes('python'), false, '命令行不该直接进 argv（引号会被二次转义）');
   assert.equal(spec.cwd, root);
   assert.equal(spec.shellActivity, false, '执行完就退的 shell 不是交互式 shell');
   assert.equal(spec.terminalType, 'xterm-256color');
@@ -3271,6 +3593,169 @@ await check('起一条 run：真的开一条 PTY（ctx.subprocess.spawnTerminal�
   });
   assert.equal(again.ok, false);
   assert.equal(runtime.calls.spawn.length, 1);
+});
+
+await check('后台条目自己退出后，状态转 exited 且可以直接重跑（不必先 stop）', async () => {
+  // 用户实测的坑：脚本已经 exit 1，run 却回 [running]，再点同一颗按钮被
+  // "已经有一个进行中的运行"挡住，必须手动 stop 一次才能重来。
+  const manifest = {
+    version: '2.0.0',
+    tasks: [
+      { label: 'watch', id: 'watch', command: 'python', isBackground: true },
+    ],
+  };
+  const { manager, root, runtime } = await makeManager(manifest);
+  const started = await manager.startRun({ projectRoot: root, entryId: 'watch' });
+  assert.equal(started.ok, true);
+  assert.equal(manager.getRun(started.runId)?.status, 'running');
+
+  // 脚本自己 exit 1（没有就绪行，也没有人 stop）
+  runtime.exit(1);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  assert.equal(manager.getRun(started.runId)?.status, 'exited', '进程没了状态就该是 exited');
+  assert.equal(manager.getRun(started.runId)?.exitCode, 1);
+
+  // 直接重跑：不该被旧记录挡住
+  const again = await manager.startRun({ projectRoot: root, entryId: 'watch' });
+  assert.equal(again.ok, true, `旧记录已经结束，不该拒绝：${again.message ?? ''}`);
+  assert.equal(runtime.calls.spawn.length, 2);
+});
+
+await check('reapStaleRuns：抓手已经不在的 run 会被结算掉（僵尸记录不会永远占用条目）', async () => {
+  const manifest = {
+    version: '2.0.0',
+    tasks: [{ label: 'watch', id: 'watch', command: 'python', isBackground: true }],
+  };
+  const { manager, root, runtime } = await makeManager(manifest);
+  const started = await manager.startRun({ projectRoot: root, entryId: 'watch' });
+  // 模拟"宿主先收掉 PTY 句柄、done 没落定"：把抓手摘掉，状态仍写着 running
+  manager['taps'].delete(started.runId);
+  assert.equal(manager.getRun(started.runId)?.status, 'running', '前提：记录还犟在 running');
+  const reaped = manager.reapStaleRuns();
+  assert.equal(reaped, 1);
+  assert.equal(manager.getRun(started.runId)?.status, 'exited');
+  const again = await manager.startRun({ projectRoot: root, entryId: 'watch' });
+  assert.equal(again.ok, true);
+  assert.equal(runtime.calls.spawn.length, 2);
+});
+
+await check('reconcileRuns：抓手还在、done 永不落定，但前台进程组已消失 → 按已退出结算', async () => {
+  // 第 4 条反馈真正的病根。同步对账看不出任何异常（抓手在、finished 是 false），
+  // 唯一的事实来源是执行缝：`inspectForeground()` 在没进程的终端上返回 undefined。
+  const manifest = {
+    version: '2.0.0',
+    tasks: [{ label: 'watch', id: 'watch', command: 'python', isBackground: true }],
+  };
+  const { manager, root, runtime } = await makeManager(manifest);
+  // 让执行缝报告"前台进程组已消失"，同时 done 永不落定
+  runtime.handle.inspectForeground = async () => undefined;
+  const started = await manager.startRun({ projectRoot: root, entryId: 'watch' });
+  assert.equal(started.ok, true);
+  assert.equal(manager.getRun(started.runId)?.status, 'running', '前提：done 没落定，仍是 running');
+  assert.equal(manager.reapStaleRuns(), 0, '同步对账看不出问题（这正是当初漏掉的那条路）');
+
+  const reaped = await manager.reconcileRuns();
+  assert.equal(reaped, 1, '异步探测要认出"进程没了"');
+  assert.equal(manager.getRun(started.runId)?.status, 'exited');
+
+  // 关键：直接重跑不该被挡住
+  const again = await manager.startRun({ projectRoot: root, entryId: 'watch' });
+  assert.equal(again.ok, true, `进程已消失，不该拒绝：${again.message ?? ''}`);
+  assert.equal(runtime.calls.spawn.length, 2);
+});
+
+await check('reconcileRuns：问不到前台进程（抛错）时保守不动，不把真在跑的服务判死', async () => {
+  const manifest = {
+    version: '2.0.0',
+    tasks: [{ label: 'watch', id: 'watch', command: 'python', isBackground: true }],
+  };
+  const { manager, root, runtime } = await makeManager(manifest);
+  runtime.handle.inspectForeground = async () => {
+    throw new Error('执行缝正忙');
+  };
+  const started = await manager.startRun({ projectRoot: root, entryId: 'watch' });
+  assert.equal(started.ok, true);
+  const reaped = await manager.reconcileRuns();
+  assert.equal(reaped, 0, '问不到 ≠ 死了');
+  assert.equal(manager.getRun(started.runId)?.status, 'running');
+});
+
+await check('reconcileRuns：前台进程组还在（拿得到 id）时绝不动它', async () => {
+  const manifest = {
+    version: '2.0.0',
+    tasks: [{ label: 'watch', id: 'watch', command: 'python', isBackground: true }],
+  };
+  const { manager, root } = await makeManager(manifest);
+  const started = await manager.startRun({ projectRoot: root, entryId: 'watch' });
+  const reaped = await manager.reconcileRuns();
+  assert.equal(reaped, 0);
+  assert.equal(manager.getRun(started.runId)?.status, 'running');
+});
+
+await check('单次运行的 env 叠在 options.env 之上（不写回清单，只影响这一次）', async () => {
+  const manifest = {
+    version: '2.0.0',
+    tasks: [
+      {
+        label: 'web',
+        id: 'web',
+        command: 'python',
+        options: { env: { PORT: '5180', FROM_MANIFEST: 'yes' } },
+      },
+    ],
+  };
+  const { manager, root, runtime } = await makeManager(manifest);
+  const result = await manager.startRun({
+    projectRoot: root,
+    entryId: 'web',
+    env: { PORT: '5199', CTENO_HOME: 'D:/tmp/cteno' },
+  });
+  assert.equal(result.ok, true);
+  const env = runtime.calls.spawn[0].env;
+  assert.equal(env.PORT, '5199', '本次运行的 env 优先级更高');
+  assert.equal(env.FROM_MANIFEST, 'yes', '清单里的其它键仍然生效');
+  assert.equal(env.CTENO_HOME, 'D:/tmp/cteno');
+  // 清单没被改写
+  const entry = manager.findEntry(root, 'web');
+  assert.equal(entry?.raw?.options?.env?.PORT, '5180');
+  assert.equal(entry?.raw?.options?.env?.CTENO_HOME, undefined);
+});
+
+await check('全文日志：run 的输出落到 <dataDir>/logs/<runId>.log，可按 offset 读', async () => {
+  const { manager, root, runtime } = await makeManager(MANIFEST_3);
+  const started = await manager.startRun({ projectRoot: root, entryId: 'web', sessionId: 's' });
+  assert.equal(started.ok, true);
+  assert.ok(started.logFile !== undefined, 'run 记录要带日志路径');
+  assert.match(started.logFile, /logs[\\/]run-.*\.log$/u);
+
+  // 喂两批输出，中间跨过一次轮询
+  runtime.feed('first line\nsecond line\n');
+  await new Promise((resolve) => setTimeout(resolve, 900));
+  runtime.feed('third line\n');
+  await new Promise((resolve) => setTimeout(resolve, 900));
+
+  const read = await manager.readRunLog(started.runId, 0, 100_000);
+  assert.equal(read.ok, true, String(read.message ?? ''));
+  assert.match(read.text, /first line/);
+  assert.match(read.text, /second line/);
+  assert.match(read.text, /third line/);
+  // 文件头自证是哪一条
+  assert.match(read.text, new RegExp(started.runId.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), 'u'));
+  assert.equal(read.size, read.text.length);
+
+  // offset 往后读
+  const later = await manager.readRunLog(started.runId, read.size, 1000);
+  assert.equal(later.ok, true);
+  assert.equal(later.text, '');
+  assert.equal(later.nextOffset, read.size);
+});
+
+await check('readRunLog 对不存在的 run 明确报错（不返回空字符串冒充成功）', async () => {
+  const { manager } = await makeManager(MANIFEST_3);
+  const read = await manager.readRunLog('run-ghost');
+  assert.equal(read.ok, false);
+  assert.match(read.message, /run-ghost/);
 });
 
 await check('options.env 真的交给 PTY：与宿主环境叠加，值里的 ${env:…} 先展开', async () => {
@@ -3299,20 +3784,95 @@ await check('options.env 真的交给 PTY：与宿主环境叠加，值里的 ${
   assert.equal(env.DSH_SESSION_ID, 's1');
 });
 
-await check('POSIX 上是 <shell> -c；问不到默认 shell 时 Windows 退到 cmd.exe', async () => {
+await check('POSIX 上是 <shell> -c + 整条命令行（POSIX 不经过 node-pty 的 MSVC 转义，不需要 .bat）', async () => {
   const posix = await makeManager(MANIFEST_3, { platform: 'posix' });
   await posix.manager.startRun({ projectRoot: posix.root, entryId: 'web', sessionId: 's' });
   assert.deepEqual(posix.runtime.calls.spawn[0].argv, ['/bin/sh', '-c', 'python']);
 
+  // 问不到默认 shell 时 Windows 退到 cmd.exe；命令行走 .bat（与上面那条同一个理由）
   const bare = await makeManager(MANIFEST_3, { noShell: true });
   await bare.manager.startRun({ projectRoot: bare.root, entryId: 'web', sessionId: 's' });
-  assert.deepEqual(bare.runtime.calls.spawn[0].argv, [
-    'cmd.exe',
-    '/d',
-    '/s',
-    '/c',
-    'python',
-  ]);
+  const argv = bare.runtime.calls.spawn[0].argv;
+  assert.deepEqual(argv.slice(0, 4), ['cmd.exe', '/d', '/s', '/c']);
+  assert.match(argv[4], /\.bat$/u);
+});
+
+await check('带空格的参数不再被引号打碎：命令行落进 .bat，内容与渲染出来的一致', async () => {
+  // 实测过的真实故障：`cmd /d /s /c "<命令行>"` 把整串当一个 argv 交给 node-pty，
+  // node-pty 再加一层引号并把内层 " 转义成 \"；cmd 只剥最外一层，于是
+  //   python p.py "two words"
+  // 的子进程实际收到 ["\"two", "words\""]。含空格的参数/值从第一版起就没跑通过。
+  // 现在 Windows 上改用临时 .bat 承载，引号由 cmd 在批处理内部解析。
+  const manifest = {
+    version: '2.0.0',
+    tasks: [
+      {
+        label: 'quoted',
+        id: 'quoted',
+        command: 'python',
+        args: ['p.py', 'two words', '-c', 'print(1)'],
+      },
+    ],
+  };
+  const { manager, root, runtime } = await makeManager(manifest);
+  const started = await manager.startRun({ projectRoot: root, entryId: 'quoted' });
+  assert.equal(started.ok, true);
+
+  const spec = runtime.calls.spawn[0];
+  const tail = spec.argv.at(-1);
+  assert.match(tail, /\.bat$/u, 'Windows 上命令行必须走 .bat，不能直接当 argv');
+  const body = readFileSync(tail, 'utf8');
+  // .bat 里应当是与 renderCommandLine 一致的那条命令（含引号），而不是被转义过的版本
+  assert.ok(body.includes('"two words"'), `带空格的参数要以引号形式留在脚本里：${body}`);
+  assert.ok(!body.includes('\\"'), `不该出现 \\" 转义（那正是会坏掉的那种）：${body}`);
+  // CRLF 行尾：cmd 对只带 LF 的 .bat 会当成一行
+  assert.ok(body.includes('\r\n'), '批处理要用 CRLF 行尾');
+});
+
+await check('sweepCommandScripts 清掉旧的临时脚本，但不碰正在跑的（一小时内的）', async () => {
+  const { sweepCommandScripts } = await import(new URL('../lib/exec.js', import.meta.url));
+  const { utimesSync } = await import('node:fs');
+  const dir = join(tmpdir(), 'dsh-run-deck');
+  mkdirSync(dir, { recursive: true });
+  const fresh = join(dir, 'run-smoke-fresh.bat');
+  const old = join(dir, 'run-smoke-old.bat');
+  writeFileSync(fresh, '@echo off\r\n', 'utf8');
+  writeFileSync(old, '@echo off\r\n', 'utf8');
+  // 把"旧"那个的时间推到两小时前
+  const twoHoursAgo = Date.now() / 1000 - 7200;
+  utimesSync(old, twoHoursAgo, twoHoursAgo);
+
+  const removed = await sweepCommandScripts();
+  assert.ok(removed >= 1, `应当至少清掉那个旧的，实际 ${removed}`);
+  assert.equal(existsSync(old), false, '两小时前的要清掉');
+  assert.equal(existsSync(fresh), true, '刚写出来的不能动（可能正在跑）');
+
+  rmSync(fresh, { force: true });
+  rmSync(old, { force: true });
+});
+
+await check('临时 .bat 落在系统临时目录、且进程结算后会删掉', async () => {
+  const manifest = {
+    version: '2.0.0',
+    tasks: [{ label: 'one', id: 'one', command: 'python', args: ['a.js'] }],
+  };
+  const { manager, root, runtime } = await makeManager(manifest);
+  const started = await manager.startRun({ projectRoot: root, entryId: 'one' });
+  assert.equal(started.ok, true);
+  const script = runtime.calls.spawn[0].argv.at(-1);
+  const normalized = script.replaceAll('\\', '/');
+  assert.ok(
+    normalized.includes('dsh-run-deck/'),
+    `脚本该落在插件自己的临时目录，实际：${script}`,
+  );
+  assert.ok(
+    !normalized.includes(`${root}/`),
+    `脚本不该落进用户项目里（.dsh/ 常被提交）：${script}`,
+  );
+  assert.ok(existsSync(script), '起跑时脚本要在');
+  runtime.exit(0);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(existsSync(script), false, '进程结算后临时脚本要删掉');
 });
 
 await check('没有 sessionId 也能跑（执行缝不需要 Agent owner）；缺执行缝时明确失败且不起进程', async () => {
@@ -3499,6 +4059,40 @@ await check('脚本自己退出（handle.done 结算）→ run 判为已退出�
   assert.equal(run.endedAt !== undefined, true);
 });
 
+/* ── /run-deck validate：手改清单之后的第一件事 ── */
+
+await check('/run-deck validate 把告警原话列出来（"按钮永远转圈"要能自查）', async () => {
+  const { RunDeckManager } = await import(new URL('../lib/manager.js', import.meta.url));
+  const { createRunDeckCommand } = await import(new URL('../lib/commands.js', import.meta.url));
+  const dir = mkdtempSync(join(tmpdir(), 'run-deck-validate-'));
+  mkdirSync(join(dir, '.dsh', 'run-deck'), { recursive: true });
+  writeFileSync(
+    join(dir, '.dsh', 'run-deck', 'run.json'),
+    JSON.stringify({
+      version: '2.0.0',
+      // args 写成数字数组 → 收敛时记一条告警；buttons 指向不存在的条目 → 再记一条
+      tasks: [{ label: 'web', id: 'web', command: 'python', args: [1, 2] }],
+      buttons: [{ entry: 'web' }, { entry: 'ghost' }],
+    }),
+    'utf8',
+  );
+  const dataDir = mkdtempSync(join(tmpdir(), 'run-deck-validatedata-'));
+  const manager = new RunDeckManager({
+    ctx: { get: () => undefined },
+    version: '0.0.0',
+    config: () => ({ dataDir, configPath: dir }),
+    configSource: () => 'defaults',
+    log: () => {},
+  });
+  await manager.initialize();
+  const command = createRunDeckCommand({ manager, ready: Promise.resolve() });
+  const result = await command.handler({ rawInput: 'validate', agent: { id: 'session-1' } });
+  assert.equal(result.kind, 'success');
+  assert.match(result.text, /ghost/, '悬空 buttons[] 要报出来');
+  assert.match(result.text, /args/, '坏掉的 args 要报出来');
+  assert.match(result.text, /告警/);
+});
+
 await check('几毫秒就退出的失败脚本：退出前的最后几行输出必须留在 tail 里', async () => {
   // 回归：早先 handle.done 一落定就 settleRun，把 tap 删掉；第一次 800ms 轮询还没跑，
   // 于是 stderr 的最后几行（"脚本为什么没起来"的唯一证据）永远丢掉了。
@@ -3595,7 +4189,7 @@ await check('startRun：缺 requiredInputs 的值要拒绝执行；给了值就�
     inputValues: { target: 'web', suffix: 'extra' },
   });
   assert.equal(started.ok, true);
-  const commandLine = runtime.calls.spawn[0].argv.at(-1);
+  const commandLine = commandLineOf(runtime.calls.spawn[0]);
   assert.ok(commandLine.includes('--target web'), `现场值要进命令行：${commandLine}`);
   assert.ok(commandLine.includes('--suffix extra'), '现场值能覆盖带默认值的 promptString');
   assert.ok(commandLine.includes('--mode dev'), '没给的 input 用清单默认值（pickString）');
@@ -3627,7 +4221,7 @@ await check('runOn: "folderOpen"——宿主启动自动跑：只跑声明的、
   const { manager, runtime } = await makeManager(manifest, { logs });
   await manager.autoStartOnLaunch();
   assert.equal(runtime.calls.spawn.length, 1, '只自动跑 auto（要填值的跳过，manual 没声明）');
-  assert.ok(runtime.calls.spawn[0].argv.at(-1).includes('-m server'));
+  assert.ok(commandLineOf(runtime.calls.spawn[0]).includes('-m server'));
   await manager.autoStartOnLaunch();
   assert.equal(runtime.calls.spawn.length, 1, 'autoStartOnLaunch 在每个宿主进程里只触发一轮');
   assert.ok(logs.some((line) => line.includes('info:启动自动跑：')), '日志要留下自动跑的痕迹');

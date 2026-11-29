@@ -106,6 +106,12 @@ function collectFieldIssues(body: Record<string, unknown>): FieldIssue[] {
       issues.push({ field, expected: '布尔（true / false）' });
     }
   }
+  const argsRaw = body['args'];
+  if (argsRaw !== undefined) {
+    if (!Array.isArray(argsRaw) || !argsRaw.every((item) => typeof item === 'string')) {
+      issues.push({ field: 'args', expected: '字符串数组' });
+    }
+  }
   const envRaw = body['env'];
   if (envRaw !== undefined) {
     if (envRaw === null || typeof envRaw !== 'object' || Array.isArray(envRaw)) {
@@ -150,9 +156,14 @@ function newTaskInputFromBody(body: Record<string, unknown>): NewTaskInput {
   const urlPattern = asString(body['urlPattern']).trim();
   const uriFormat = asString(body['uriFormat']).trim();
   const onReady = asString(body['onReady']).trim();
+  const argsRaw = body['args'];
+  const args = Array.isArray(argsRaw)
+    ? argsRaw.filter((item): item is string => typeof item === 'string' && item.length > 0)
+    : [];
   return {
     label: asString(body['label']),
     command: asString(body['command']),
+    ...(args.length > 0 ? { args } : {}),
     ...(cwd.length > 0 ? { cwd } : {}),
     ...(Object.keys(env).length > 0 ? { env } : {}),
     ...(body['isBackground'] === true ? { isBackground: true } : {}),
@@ -339,11 +350,20 @@ export function createRoutes(host: RouteHost): RunDeckRoute[] {
           if (typeof value === 'string' && value.length > 0) inputValues[key] = value;
         }
       }
+      // 本次运行临时叠加的环境变量（与 `options.env` 合并，优先级更高）。
+      // 只影响这一次，不写回清单——"换一个 HOME/PORT 验一下"是运行参数，不是项目配置。
+      const env: Record<string, string> = {};
+      if (body.env !== null && typeof body.env === 'object' && !Array.isArray(body.env)) {
+        for (const [key, value] of Object.entries(body.env as Record<string, unknown>)) {
+          if (typeof value === 'string') env[key] = value;
+        }
+      }
       return manager.startRun({
         projectRoot: target.projectRoot,
         entryId: target.entryId,
         ...(sessionId.length > 0 ? { sessionId } : {}),
         ...(Object.keys(inputValues).length > 0 ? { inputValues } : {}),
+        ...(Object.keys(env).length > 0 ? { env } : {}),
       });
     }),
 
