@@ -396,6 +396,9 @@ export function createRoutes(host: RouteHost): RunDeckRoute[] {
     // 浮动按钮的本地覆盖（布局类，不进仓库）。
     // 只接受布局字段：entry / icon / group / label / order / pinned。
     // 没有命令、没有 cwd、没有 args——本地覆盖不能变成第二条执行通路。
+    //
+    // `projectRoot` 决定这份覆盖写给哪个项目：布局是按项目存的（不同项目的条目数量
+    // 与同名 id 都不一样）。不带 = 写"所有项目"那一桶，那是外部调用（工具/命令）的路径。
     route(`${API_PREFIX}/button`, 'POST', async (body) => {
       const entry = asString(body.entry).trim();
       if (entry.length === 0) {
@@ -414,7 +417,12 @@ export function createRoutes(host: RouteHost): RunDeckRoute[] {
         ...(asString(body.label).length > 0 ? { label: asString(body.label) } : {}),
         ...(asString(body.icon).length > 0 ? { icon: asString(body.icon) } : {}),
       };
-      return manager.setButtonOverride(entry, override);
+      const projectRoot = asString(body.projectRoot).trim();
+      return manager.setButtonOverride(
+        entry,
+        override,
+        projectRoot.length > 0 ? projectRoot : undefined,
+      );
     }),
 
     // 界面新建启动项：**真的写进项目的 .dsh/run-deck/run.json 的 tasks[]**。
@@ -515,6 +523,7 @@ export function createRoutes(host: RouteHost): RunDeckRoute[] {
     }),
 
     // 拖拽排序：整组顺序写进本地覆盖。只接受 id 数组，不接受命令。
+    // 顺序按项目存（`projectRoot` 缺省 = 那一桶"所有项目"）。
     route(`${API_PREFIX}/reorder`, 'POST', async (body) => {
       const order = Array.isArray(body.order)
         ? body.order.filter((value): value is string => typeof value === 'string' && value.length > 0)
@@ -522,10 +531,14 @@ export function createRoutes(host: RouteHost): RunDeckRoute[] {
       if (order.length === 0) {
         return { ok: false, code: ERROR_CODES.badRequest, message: '缺少 order（entry id 数组）' } satisfies ApiError;
       }
-      return manager.reorderButtons(order);
+      const projectRoot = asString(body.projectRoot).trim();
+      return manager.reorderButtons(order, projectRoot.length > 0 ? projectRoot : undefined);
     }),
 
     // 按钮密度偏好（full / compact / icon），持久化到 layout.json。
+    //
+    // **按项目存**：档位属于"这个项目的按钮排得下排不下"，不属于这台机器。
+    // `projectRoot` 缺省 = 写全局缺省档（只影响以后第一次打开的项目）。
     route(`${API_PREFIX}/density`, 'POST', async (body) => {
       const density = asString(body.density).trim();
       if (density !== 'full' && density !== 'compact' && density !== 'icon') {
@@ -535,7 +548,8 @@ export function createRoutes(host: RouteHost): RunDeckRoute[] {
           message: 'density 只能是 full / compact / icon',
         } satisfies ApiError;
       }
-      return manager.setDensity(density);
+      const projectRoot = asString(body.projectRoot).trim();
+      return manager.setDensity(density, projectRoot.length > 0 ? projectRoot : undefined);
     }),
   ];
 }

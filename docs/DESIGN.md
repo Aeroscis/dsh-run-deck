@@ -172,14 +172,52 @@ beginsPattern 门控 → endsPattern 匹配到即 ready（记下 URL）→ `serv
 
 | 偏好 | 存哪 | 谁改 | 为什么 |
 | --- | --- | --- | --- |
-| 按钮密度（完整 / 紧凑 / 仅图标） | `layout.json`（宿主持有） | 界面点钮 → `POST /density` | 它是"我怎么看这个项目"，宿主本来就持有布局 |
+| 按钮密度（完整 / 紧凑 / 仅图标） | `layout.json` 里**该项目那一格**（宿主持有） | 界面点钮 → `POST /density`（带 `projectRoot`） | 它是"这个项目的按钮排得下排不下"，宿主本来就持有布局 |
 | 输出卡字号（9–18px） | 浏览器本地 `dsh-run-deck.outputFont.v1` | 界面直接改，不发请求 | 纯界面偏好，宿主侧没有这个字段；为它加路由要重启 DSH |
+
+#### 布局必须按项目分，不能平铺成一份
+
+条上永远只显示**当前焦点项目**的按钮，而不同项目的条目数量差别很大（本机实测：一个
+项目 1 条、另一个 8 条）。"紧凑还是完整"天然属于项目：条目多的项目要紧凑、条目少的
+项目要完整。早先把 `density` 和 `buttons` 平铺在文件顶层，于是：
+
+- 在 A 项目里切到"仅图标"，切到 B 项目**还是仅图标**——一个配置管所有工作区，而不同
+  工作区的按钮数量根本不一样；
+- `buttons` 按 entry id 索引，不同项目里难免有同名 id（`port`、`mode`），在一个项目里
+  收起按钮，另一个项目里那颗也跟着消失。
+
+现在 `layout.json` 分三层：
+
+```jsonc
+{
+  "version": 2,
+  "defaultDensity": "full",           // 没单独选过的项目用这一档
+  "projects": {
+    "D:/a/jin":    { "density": "compact", "buttons": { "jin/web": { "pinned": false } } },
+    "D:/a/ceola":  { "density": "icon",    "buttons": { "mode": { "icon": "eye" } } }
+  }
+}
+```
+
+- **读**走 `layoutFor(file, projectRoot)`：项目那一格优先，逐字段回落 `*` 桶，密度回落
+  `defaultDensity`。字段级合并而不是整条替换，是为了迁移期不出怪事（`*` 桶里"收起"的
+  条目，在项目里改了图标，合起来应当仍是收起）。
+- **写**走 `ownLayoutOf`（只拿项目自己那份，不合并）再写回：在合并视图上改会把 `*` 桶的
+  内容复制进项目分组，之后清理 `*` 就影响不到它了。
+- **键**是项目根目录（`normalizeRoot` 之后，比较时大小写与 `/`、`\` 不敏感）：Windows 上
+  同一个目录可能以 `D:\a\b` 与 `d:/a/b` 两种拼法出现，写的是哪一种不该决定设置生效不生效。
+- **旧文件**（v1 平铺 `{ buttons, density }`，没有 `projects` 键）读进来不丢设置：顶层密度
+  变 `defaultDensity`，顶层按钮覆盖进 `*` 桶——对所有项目生效，与升级前的观感一致。
+- `getLayout(projectRoot)` 返回的是**合并后**的那份，`/state` 就返回焦点项目合并后的结果。
 
 密度的同步有个实测过的坑：条左侧那颗循环钮早先**只改本地 state**、没写回宿主，而每 2.5 秒
 一轮的 `/state` 都会带回旧档位并直接 `setDensity(它)`。结果是"从仅图标切到完整信息，过几秒
 自己变回仅图标"，看着像全自动。现在点钮先改本地、同时写回 `/density`，并且**在宿主确认之前
 不让轮询覆盖本地**（`densityFromPoll`）：只有本地没有待确认的档位，或宿主带回的值与本地一致时
 才采纳轮询值。写回失败时本地档位保持到刷新页面为止。
+
+待确认的那一档**带项目**：切到别的项目时它就作废。少了这个维度，在 A 里点的档位会一直挡住
+B 的轮询值，B 就顶着 A 的档位不动。
 
 `⚙` 面板里选密度走同一条路，所以点下去立刻高亮，不再等下一轮轮询。
 
@@ -333,7 +371,7 @@ host half spawn 的进程**绕过 agent 的 pwsh 沙箱**，所以：
 | POST | `/task/update` | 原位替换 run.json 里那条 task（id 可改，声明与本地覆盖跟着搬） |
 | POST | `/task/remove` | 真的从 `tasks[]` 删掉一条 |
 | POST | `/detect` | 读 `package.json` 的 `scripts`，只读，不写文件，不执行 |
-| POST | `/button` / `/reorder` / `/density` | 单个按钮覆盖 / 整组排序 / 密度 |
+| POST | `/button` / `/reorder` / `/density` | 单个按钮覆盖 / 整组排序 / 密度（都接受 `projectRoot`，按项目存） |
 | POST | `/focus` | `{cwd}` 或 `{sessionId}` 让任意目录成为焦点 |
 | POST | `/ping` | 客户端诊断上报，只写日志 |
 

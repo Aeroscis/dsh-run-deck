@@ -22,9 +22,19 @@ const { matchReady, renderCommandLine } = await import(new URL('../lib/exec.js',
 const { resolveServerReady, resolveOnReady, wouldCycle, initialHookState, observeLine } =
   await import(new URL('../lib/hooks.js', import.meta.url));
 const { dispatchToolArgs, createToolEntry, renderToolResult, TOOL_NAME } = await import(new URL('../lib/tool.js', import.meta.url));
-const { readLayout, writeLayout, effectiveButtons, coerceLayout } = await import(
-  new URL('../lib/store.js', import.meta.url)
-);
+const {
+  readLayoutFile,
+  writeLayoutFile,
+  effectiveButtons,
+  coerceLayout,
+  coerceLayoutFile,
+  layoutFor,
+  emptyLayoutFile,
+  withProjectDensity,
+  withProjectButtons,
+  ownLayoutOf,
+  SHARED_LAYOUT_KEY,
+} = await import(new URL('../lib/store.js', import.meta.url));
 const { splitCommandLine, insertTaskIntoManifestText, removeTaskFromManifestText, replaceTaskInManifestText, retargetButtonsInManifestText } = await import(
   new URL('../lib/manifest-edit.js', import.meta.url)
 );
@@ -204,21 +214,102 @@ await check('没有 problemMatcher 时不匹配', () => {
 await check('layout 的原子写 + 读回', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'run-deck-'));
   const file = join(dir, 'layout.json');
-  await writeLayout(file, { buttons: { 'jin/web': { pinned: false } } });
-  const read = await readLayout(file);
-  assert.equal(read.buttons['jin/web']?.pinned, false);
+  await writeLayoutFile(
+    file,
+    withProjectButtons(emptyLayoutFile(), 'D:/p/jin', { 'jin/web': { pinned: false } }),
+  );
+  const read = await readLayoutFile(file);
+  assert.equal(layoutFor(read, 'D:/p/jin').buttons['jin/web']?.pinned, false);
 });
 
 await check('布局文件不存在时是空覆盖（不是错误）', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'run-deck-'));
-  const read = await readLayout(join(dir, 'nope.json'));
-  assert.deepEqual(read, { buttons: {} });
+  const read = await readLayoutFile(join(dir, 'nope.json'));
+  assert.deepEqual(read, { version: 2, projects: {} });
 });
 
 await check('坏 layout 文件当空覆盖，不卡启动', () => {
   assert.deepEqual(coerceLayout('not an object'), { buttons: {} });
   assert.deepEqual(coerceLayout({ buttons: 'nope' }), { buttons: {} });
   assert.deepEqual(coerceLayout({ buttons: { a: { order: 'x' } } }), { buttons: { a: {} } });
+  assert.deepEqual(coerceLayoutFile('not an object'), { version: 2, projects: {} });
+  assert.deepEqual(coerceLayoutFile({ projects: 'nope' }), { version: 2, projects: {} });
+  // 分组里的坏条目照旧收敛成空覆盖，不影响别的分组
+  assert.deepEqual(coerceLayoutFile({ projects: { 'D:/a': { buttons: { x: { order: 'x' } } } } }), {
+    version: 2,
+    projects: { 'D:/a': { buttons: { x: {} } } },
+  });
+});
+
+await check('v1 平铺 layout 读成 v2：密度变全局缺省档，按钮覆盖进共享桶', () => {
+  const file = coerceLayoutFile({ buttons: { 'jin/web': { pinned: false } }, density: 'compact' });
+  assert.equal(file.version, 2);
+  assert.equal(file.defaultDensity, 'compact');
+  // 旧覆盖不是丢了、也不是塞给某个项目，而是对所有项目生效（等同旧行为）
+  assert.equal(layoutFor(file, 'D:/p/anything').buttons['jin/web']?.pinned, false);
+  assert.equal(layoutFor(file, 'D:/p/anything').density, 'compact');
+  // 旧文件里没写密度：不预设
+  assert.equal(coerceLayoutFile({ buttons: {} }).defaultDensity, undefined);
+});
+
+await check('密度按项目分开：一个项目切紧凑不影响另一个项目', () => {
+  let file = emptyLayoutFile();
+  file = withProjectDensity(file, 'D:/p/jin', 'compact');
+  assert.equal(layoutFor(file, 'D:/p/jin').density, 'compact');
+  assert.equal(layoutFor(file, 'D:/p/cteno').density, undefined, '另一个项目不该跟着变');
+  file = withProjectDensity(file, 'D:/p/cteno', 'icon');
+  assert.equal(layoutFor(file, 'D:/p/cteno').density, 'icon');
+  assert.equal(layoutFor(file, 'D:/p/jin').density, 'compact', '改 B 不该动 A');
+  // 没有项目根目录 = 写全局缺省档（只影响没单独选过的项目）
+  file = withProjectDensity(file, undefined, 'full');
+  assert.equal(file.defaultDensity, 'full');
+  assert.equal(layoutFor(file, 'D:/p/other').density, 'full');
+  assert.equal(layoutFor(file, 'D:/p/jin').density, 'compact', '项目自己的档位优先于缺省档');
+});
+
+await check('按钮覆盖按项目分开：同名 entry id 不互相影响', () => {
+  let file = emptyLayoutFile();
+  file = withProjectButtons(file, 'D:/p/tailtale', { mode: { pinned: false } });
+  assert.equal(layoutFor(file, 'D:/p/tailtale').buttons['mode']?.pinned, false);
+  assert.equal(layoutFor(file, 'D:/p/ceola').buttons['mode'], undefined, '另一个项目的 mode 不该被收起');
+  // 写 B 只碰 B 的分组
+  file = withProjectButtons(file, 'D:/p/ceola', { mode: { icon: 'eye' } });
+  assert.equal(layoutFor(file, 'D:/p/ceola').buttons['mode']?.pinned, undefined);
+  assert.equal(layoutFor(file, 'D:/p/tailtale').buttons['mode']?.pinned, false);
+});
+
+await check('项目键比对大小写与分隔符不敏感（同一个目录不会存两份）', () => {
+  let file = emptyLayoutFile();
+  file = withProjectDensity(file, 'D:\\P\\Jin', 'compact');
+  assert.equal(layoutFor(file, 'd:/p/jin').density, 'compact');
+  file = withProjectDensity(file, 'd:/p/jin/', 'icon');
+  assert.equal(Object.keys(file.projects).length, 1, '同一个目录只该有一份');
+  assert.equal(layoutFor(file, 'D:/p/jin').density, 'icon');
+});
+
+await check('共享桶与项目分组是字段级合并（收起 + 新图标能同时成立）', () => {
+  let file = emptyLayoutFile();
+  file = withProjectButtons(file, SHARED_LAYOUT_KEY, { port: { pinned: false } });
+  file = withProjectButtons(file, 'D:/p/jin', { port: { icon: 'eye' } });
+  const merged = layoutFor(file, 'D:/p/jin');
+  assert.equal(merged.buttons['port']?.pinned, false, '共享桶里的收起不该被项目分组盖掉');
+  assert.equal(merged.buttons['port']?.icon, 'eye');
+  // ownLayoutOf 只返回本项目自己那一份（写路径不能把共享桶复制进来）
+  assert.deepEqual(ownLayoutOf(file, 'D:/p/jin').buttons, { port: { icon: 'eye' } });
+});
+
+await check('手改文件把 density 写进 `*` 桶时，提升成全局缺省档（不是静默忽略）', () => {
+  const file = coerceLayoutFile({
+    projects: { [SHARED_LAYOUT_KEY]: { density: 'compact', buttons: {} } },
+  });
+  assert.equal(file.defaultDensity, 'compact');
+  assert.equal(layoutFor(file, 'D:/p/anything').density, 'compact');
+  // 显式写了 defaultDensity 时以它为准
+  const both = coerceLayoutFile({
+    defaultDensity: 'icon',
+    projects: { [SHARED_LAYOUT_KEY]: { density: 'compact', buttons: {} } },
+  });
+  assert.equal(both.defaultDensity, 'icon');
 });
 
 await check('pinned:false 的按钮从浮动层消失，其余按 order 排', () => {
@@ -1490,6 +1581,71 @@ await check('/button 走 HTTP 也认 `pinned: false`（收起不是空操作）'
   );
 });
 
+await check('HTTP 接口带上 projectRoot 时，密度与按钮覆盖只写进那个项目', async () => {
+  const { RunDeckManager } = await import(new URL('../lib/manager.js', import.meta.url));
+  const { createRoutes } = await import(new URL('../lib/routes.js', import.meta.url));
+  const makeProject = (name) => {
+    const dir = mkdtempSync(join(tmpdir(), `run-deck-scope-${name}-`));
+    mkdirSync(join(dir, '.dsh', 'run-deck'), { recursive: true });
+    writeFileSync(
+      join(dir, '.dsh', 'run-deck', 'run.json'),
+      JSON.stringify({
+        version: '2.0.0',
+        tasks: [
+          { label: 'web', id: 'web', command: 'python' },
+          { label: 'desk', id: 'desk', command: 'python' },
+        ],
+        buttons: [{ entry: 'web' }, { entry: 'desk' }],
+      }),
+      'utf8',
+    );
+    return dir;
+  };
+  const alpha = makeProject('a');
+  const beta = makeProject('b');
+  const dataDir = mkdtempSync(join(tmpdir(), 'run-deck-scopedata-'));
+  const manager = new RunDeckManager({
+    ctx: { get: () => undefined },
+    version: '0.0.0',
+    config: () => ({ dataDir, configPath: alpha }),
+    configSource: () => 'defaults',
+    log: () => {},
+  });
+  await manager.initialize();
+  await manager.focusCwd(beta);
+  const routes = createRoutes({ manager, ready: Promise.resolve(), trustedHosts: () => [], log: () => {} });
+
+  // alpha 里切紧凑、收起 desk
+  const density = await callRoute(routes, '/dsh-run-deck/api/density', '', {
+    method: 'POST',
+    body: { density: 'compact', projectRoot: alpha },
+  });
+  assert.equal(density.ok, true);
+  const hidden = await callRoute(routes, '/dsh-run-deck/api/button', '', {
+    method: 'POST',
+    body: { entry: 'desk', pinned: false, projectRoot: alpha },
+  });
+  assert.equal(hidden.ok, true);
+
+  // beta 完全不受影响
+  const betaState = manager.state(beta);
+  assert.equal(betaState.layout.density, undefined, 'beta 的密度不该被 alpha 的改动带走');
+  assert.deepEqual(betaState.buttons.map((b) => b.entry), ['web', 'desk'], 'beta 的按钮不该被 alpha 收起');
+
+  // alpha 自己生效
+  const alphaState = manager.state(alpha);
+  assert.equal(alphaState.layout.density, 'compact');
+  assert.deepEqual(alphaState.buttons.map((b) => b.entry), ['web']);
+
+  // 落盘结构：两个项目各一格，alpha 那格才有值
+  const { readLayoutFile, layoutFileIn } = await import(new URL('../lib/store.js', import.meta.url));
+  const written = await readLayoutFile(layoutFileIn(dataDir));
+  assert.equal(written.version, 2);
+  const alphaKey = alpha.replaceAll('\\', '/');
+  assert.equal(written.projects[alphaKey]?.density, 'compact');
+  assert.equal(Object.keys(written.projects).includes(beta.replaceAll('\\', '/')), false, 'beta 没写过就不该有分组');
+});
+
 await check('手改 layout.json 会在下次同步时生效（不用重启）', async () => {
   const { RunDeckManager } = await import(new URL('../lib/manager.js', import.meta.url));
   const dir = mkdtempSync(join(tmpdir(), 'run-deck-layoutsync-'));
@@ -1849,7 +2005,9 @@ await check('界面编辑启动项：原位替换 run.json、注释保留；自�
   assert.equal(noop.ok, true, `原样保存失败：${noop.ok ? '' : noop.message}`);
 
   // 改命令 + 改 id：原位替换、buttons[] 与本地覆盖都搬到新 id
-  await manager.setButtonOverride('api', { pinned: true, icon: 'eye' });
+  // 覆盖要带 projectRoot：按项目存的分组里那份才跟着改名搬（`*` 桶不搬——别的
+  // 项目里同名 id 是另一条 task，不该跟着动）。
+  await manager.setButtonOverride('api', { pinned: true, icon: 'eye' }, dir);
   assert.ok(manager.listButtons().some((button) => button.entry === 'api' && button.icon === 'eye'));
   const renamed = await manager.updateTask(dir, 'api', {
     label: 'API dev',
@@ -2274,8 +2432,8 @@ await check('界面删除条目：真的从 run.json 移除（含悬空 buttons[
     log: () => {},
   });
   await manager.initialize();
-  await manager.setButtonOverride('web', { pinned: true, order: 1 });
-  assert.equal(manager.getLayout().buttons['web']?.order, 1);
+  await manager.setButtonOverride('web', { pinned: true, order: 1 }, dir);
+  assert.equal(manager.getLayout(dir).buttons['web']?.order, 1);
 
   const removed = await manager.deleteTask(dir, 'web');
   assert.equal(removed.ok, true);
@@ -2288,7 +2446,7 @@ await check('界面删除条目：真的从 run.json 移除（含悬空 buttons[
 
   // 项目被重读：条目没了；本机布局里的覆盖也没了
   assert.deepEqual(manager.listProjects()[0]?.entries.map((entry) => entry.id), ['desk']);
-  assert.equal(manager.getLayout().buttons['web'], undefined);
+  assert.equal(manager.getLayout(dir).buttons['web'], undefined);
 
   // 删不存在的条目：报错且不动文件
   const missing = await manager.deleteTask(dir, 'nope');
@@ -2496,16 +2654,16 @@ await check('buttons[] 指向不存在的条目时跳过并告警', async () => 
 
 await check('拖拽排序：reorderButtons 把给定顺序写成本地 order', async () => {
   const { manager, root } = await makeManager(MANIFEST_3);
-  const result = await manager.reorderButtons(['build', 'desk', 'web']);
+  const result = await manager.reorderButtons(['build', 'desk', 'web'], root);
   assert.equal(result.ok, true);
   assert.deepEqual(manager.state(root).buttons.map((b) => b.entry), ['build', 'desk', 'web']);
 });
 
 await check('reorder 只写 order，不动图标/分组/标题', async () => {
-  const { manager } = await makeManager(MANIFEST_3);
-  await manager.setButtonOverride('web', { icon: 'hammer', group: 'mine', label: '我的' });
-  await manager.reorderButtons(['build', 'desk', 'web']);
-  const own = manager.getLayout().buttons['web'];
+  const { manager, root } = await makeManager(MANIFEST_3);
+  await manager.setButtonOverride('web', { icon: 'hammer', group: 'mine', label: '我的' }, root);
+  await manager.reorderButtons(['build', 'desk', 'web'], root);
+  const own = manager.getLayout(root).buttons['web'];
   assert.equal(own?.icon, 'hammer');
   assert.equal(own?.group, 'mine');
   assert.equal(own?.label, '我的');
@@ -2515,11 +2673,106 @@ await check('reorder 只写 order，不动图标/分组/标题', async () => {
 await check('密度偏好持久化，且 state 里带回', async () => {
   const { manager, root } = await makeManager(MANIFEST_3);
   assert.equal(manager.state(root).layout.density, undefined, '缺省不该预设密度');
-  await manager.setDensity('compact');
+  await manager.setDensity('compact', root);
   assert.equal(manager.state(root).layout.density, 'compact');
-  const { readLayout, layoutFileIn } = await import(new URL('../lib/store.js', import.meta.url));
+  const { readLayoutFile, layoutFileIn, layoutFor } = await import(new URL('../lib/store.js', import.meta.url));
   const file = layoutFileIn(manager.state().dataDir);
-  assert.equal((await readLayout(file)).density, 'compact');
+  // 落盘的是**这个项目那一格**，不是全局缺省档
+  const written = await readLayoutFile(file);
+  assert.equal(layoutFor(written, root).density, 'compact');
+  assert.equal(written.defaultDensity, undefined, '不该顺手改掉全局缺省档');
+});
+
+await check('密度与按钮覆盖按项目隔离（同一个 manager、两个项目）', async () => {
+  const { manager, root } = await makeManager(MANIFEST_3);
+  // 第二个项目：另一份临时目录里的清单
+  const other = mkdtempSync(join(tmpdir(), 'run-deck-other-'));
+  mkdirSync(join(other, '.dsh', 'run-deck'), { recursive: true });
+  writeFileSync(
+    join(other, '.dsh', 'run-deck', 'run.json'),
+    JSON.stringify({
+      version: '2.0.0',
+      tasks: [{ label: 'x', id: 'x', command: 'python' }],
+      buttons: [{ entry: 'x' }],
+    }),
+    'utf8',
+  );
+  await manager.focusCwd(other);
+
+  // A 项目：切紧凑 + 收起 web
+  await manager.setDensity('compact', root);
+  await manager.setButtonOverride('web', { pinned: false }, root);
+
+  // B 项目：不该被影响
+  assert.equal(manager.state(other).layout.density, undefined, '切 A 的档位不该改到 B');
+  assert.equal(manager.state(other).buttons.length, 1, '在 A 里收起 web 不该动到 B 的按钮');
+  assert.equal(manager.state(root).buttons.some((b) => b.entry === 'web'), false);
+
+  // B 自己切档，A 保持不变
+  await manager.setDensity('icon', other);
+  assert.equal(manager.state(other).layout.density, 'icon');
+  assert.equal(manager.state(root).layout.density, 'compact', '改 B 不该动 A');
+});
+
+await check('同名 entry id 在不同项目里各管各的（port / mode 那类）', async () => {
+  const { manager, root } = await makeManager(MANIFEST_3);
+  const other = mkdtempSync(join(tmpdir(), 'run-deck-sameid-'));
+  mkdirSync(join(other, '.dsh', 'run-deck'), { recursive: true });
+  // 两个项目都有一条 id 叫 `desk` 的条目
+  writeFileSync(
+    join(other, '.dsh', 'run-deck', 'run.json'),
+    JSON.stringify({
+      version: '2.0.0',
+      tasks: [{ label: 'desk', id: 'desk', command: 'python' }],
+      buttons: [{ entry: 'desk' }],
+    }),
+    'utf8',
+  );
+  await manager.focusCwd(other);
+
+  // 在 B 里把 desk 收起
+  await manager.setButtonOverride('desk', { pinned: false }, other);
+  assert.equal(manager.state(other).buttons.length, 0, 'B 里的 desk 收起');
+  assert.ok(
+    manager.state(root).buttons.some((b) => b.entry === 'desk'),
+    'A 里同名的 desk 不该跟着消失',
+  );
+});
+
+await check('旧版平铺 layout.json 自动迁移：原有按钮覆盖与密度仍然生效', async () => {
+  const { RunDeckManager } = await import(new URL('../lib/manager.js', import.meta.url));
+  const dir = mkdtempSync(join(tmpdir(), 'run-deck-legacy-'));
+  mkdirSync(join(dir, '.dsh', 'run-deck'), { recursive: true });
+  writeFileSync(
+    join(dir, '.dsh', 'run-deck', 'run.json'),
+    JSON.stringify({
+      version: '2.0.0',
+      tasks: [
+        { label: 'one', id: 'one', command: 'python' },
+        { label: 'two', id: 'two', command: 'python' },
+      ],
+      buttons: [{ entry: 'one' }, { entry: 'two' }],
+    }),
+    'utf8',
+  );
+  const dataDir = mkdtempSync(join(tmpdir(), 'run-deck-legacydata-'));
+  // 升级前留下的 v1 文件：顶层 density + 顶层 buttons
+  writeFileSync(
+    join(dataDir, 'layout.json'),
+    `${JSON.stringify({ buttons: { two: { pinned: false } }, density: 'compact' }, null, 2)}\n`,
+    'utf8',
+  );
+  const manager = new RunDeckManager({
+    ctx: { get: () => undefined },
+    version: '0.0.0',
+    config: () => ({ dataDir, configPath: dir }),
+    configSource: () => 'defaults',
+    log: () => {},
+  });
+  await manager.initialize();
+  const st = manager.state(dir);
+  assert.deepEqual(st.buttons.map((b) => b.entry), ['one'], '旧文件里收起的 two 仍要收起');
+  assert.equal(st.layout.density, 'compact', '旧文件里的密度仍要生效');
 });
 
 await check('非法密度被拒', async () => {

@@ -27,7 +27,18 @@ import {
   normalizeRoot,
 } from './projects.js';
 import { messageOf } from './sessions.js';
-import { effectiveButtons, emptyLayout, layoutFileIn, readLayout, writeLayout } from './store.js';
+import {
+  effectiveButtons,
+  emptyLayoutFile,
+  layoutFileIn,
+  layoutFor,
+  ownLayoutOf,
+  readLayoutFile,
+  withProjectButtons,
+  withProjectDensity,
+  writeLayoutFile,
+  type LayoutFile,
+} from './store.js';
 import {
   ERROR_CODES,
   type ApiError,
@@ -65,9 +76,6 @@ function pickLabel(label: string | undefined): { label?: string } {
 }
 function pickOrder(order: number | undefined): { order: number } {
   return { order: order ?? 100 };
-}
-function pickDensity(density: ButtonDensity | undefined): { density?: ButtonDensity } {
-  return density !== undefined ? { density } : {};
 }
 
 /** Windows 路径比较：大小写不敏感、`\` 与 `/` 等价。 */
@@ -286,9 +294,17 @@ export class RunDeckManager {
 
   private projects: RunProject[] = [];
 
-  private layout: LocalLayout = emptyLayout();
+  /**
+   * 磁盘上那份覆盖文件的**原样**内容（按项目分组，未合并）。
+   *
+   * 内存里刻意存"文件的样子"而不是"某个项目合并后的样子"：一次 `/state` 只服务
+   * 一个焦点项目，但同一个进程里会不断切换项目（换会话），合并必须按请求现场算
+   * （`layoutFor`）。存合并结果就等于把"当前项目"固化进内存，切项目又要重算一遍。
+   */
+  private layoutFile: LayoutFile = emptyLayoutFile();
 
-  private layoutFile: string;
+  /** `layout.json` 的路径。 */
+  private layoutPath: string;
 
   /** 上次读到/写下 `layout.json` 时的 mtime；用来发现"文件被外部改过"。 */
   private layoutMtimeMs: number | undefined;
@@ -343,7 +359,7 @@ export class RunDeckManager {
   }
 
   constructor(private readonly deps: ManagerDeps) {
-    this.layoutFile = layoutFileIn(deps.config().dataDir);
+    this.layoutPath = layoutFileIn(deps.config().dataDir);
   }
 
   /* ─────────────────────────── 启动 ─────────────────────────── */
@@ -351,15 +367,15 @@ export class RunDeckManager {
   async initialize(): Promise<void> {
     this.warnings.length = 0;
     const config = this.deps.config();
-    this.layoutFile = layoutFileIn(config.dataDir);
+    this.layoutPath = layoutFileIn(config.dataDir);
     try {
       await mkdir(config.dataDir, { recursive: true });
     } catch (error) {
       this.recordWarning(`插件数据目录不可用：${String(error)}`);
     }
-    this.layout = await readLayout(this.layoutFile);
+    this.layoutFile = await readLayoutFile(this.layoutPath);
     try {
-      this.layoutMtimeMs = (await stat(this.layoutFile)).mtimeMs;
+      this.layoutMtimeMs = (await stat(this.layoutPath)).mtimeMs;
     } catch {
       this.layoutMtimeMs = undefined;
     }
@@ -444,9 +460,9 @@ export class RunDeckManager {
    */
   async syncLayoutFromDisk(): Promise<void> {
     try {
-      const stats = await stat(this.layoutFile);
+      const stats = await stat(this.layoutPath);
       if (this.layoutMtimeMs !== undefined && stats.mtimeMs === this.layoutMtimeMs) return;
-      this.layout = await readLayout(this.layoutFile);
+      this.layoutFile = await readLayoutFile(this.layoutPath);
       this.layoutMtimeMs = stats.mtimeMs;
     } catch {
       // 文件不存在 / 读不到：保持内存里那份（等同"没改过"），不要因此把覆盖清空。
@@ -1240,7 +1256,8 @@ export class RunDeckManager {
 
       const effective = effectiveButtons(
         source,
-        this.layout,
+        // 按项目取覆盖：同名 entry id（`port` / `mode`）在不同项目里各管各的。
+        layoutFor(this.layoutFile, project.root),
         project.entries.map((entry) => ({ entry: entry.id })),
       );
       for (const button of effective) {
@@ -1516,19 +1533,20 @@ export class RunDeckManager {
         return failure(ERROR_CODES.fs, '写不了 .dsh/run-deck/run.json', String(error));
       }
 
-      // id 改名：本机布局覆盖搬到新键。搬不动不拦编辑本体（顶多外观复位），记条告警。
-      if (idChanged && this.layout.buttons[entryId] !== undefined) {
-        const previous = this.layout.buttons[entryId] as ButtonOverride;
-        const buttons: Record<string, ButtonOverride> = { ...this.layout.buttons };
-        delete buttons[entryId];
-        buttons[newId] = previous;
-        const moved: LocalLayout = { buttons, ...pickDensity(this.layout.density) };
-        try {
-          await writeLayout(this.layoutFile, moved);
-          this.layout = moved;
-          this.layoutMtimeMs = undefined;
-        } catch (error) {
-          this.recordWarning(`条目已改名，但本机布局里的旧覆盖搬不过去：${String(error)}`);
+      // id 改名：本机布局里**这个项目**的覆盖搬到新键。搬不动不拦编辑本体（顶多外观复位），
+      // 记条告警。只动本项目的分组：另一个项目里恰好也叫这个名字的条目不该跟着改。
+      if (idChanged) {
+        const own = ownLayoutOf(this.layoutFile, project.root);
+        if (own.buttons[entryId] !== undefined) {
+          const previous = own.buttons[entryId] as ButtonOverride;
+          const buttons: Record<string, ButtonOverride> = { ...own.buttons };
+          delete buttons[entryId];
+          buttons[newId] = previous;
+          try {
+            await this.persistLayout(withProjectButtons(this.layoutFile, project.root, buttons));
+          } catch (error) {
+            this.recordWarning(`条目已改名，但本机布局里的旧覆盖搬不过去：${String(error)}`);
+          }
         }
       }
 
@@ -1581,14 +1599,13 @@ export class RunDeckManager {
       }
 
       // 本机布局里对它的覆盖也清掉，免得留一个指向已删条目的孤儿键。
-      if (this.layout.buttons[entryId] !== undefined) {
-        const buttons = { ...this.layout.buttons };
+      // 只清**这个项目**的分组：别的项目里同名 id 是另一条 task，不该跟着丢外观。
+      const own = ownLayoutOf(this.layoutFile, project.root);
+      if (own.buttons[entryId] !== undefined) {
+        const buttons = { ...own.buttons };
         delete buttons[entryId];
-        const next: LocalLayout = { buttons, ...pickDensity(this.layout.density) };
         try {
-          await writeLayout(this.layoutFile, next);
-          this.layout = next;
-          this.layoutMtimeMs = undefined;
+          await this.persistLayout(withProjectButtons(this.layoutFile, project.root, buttons));
         } catch (error) {
           this.recordWarning(`条目已删除，但清不掉本地布局里的覆盖：${String(error)}`);
         }
@@ -1604,20 +1621,24 @@ export class RunDeckManager {
     });
   }
 
-  /** 写单个按钮的本地覆盖（顺序 / 显隐 / 图标 / 分组 / 标题）。 */
+  /**
+   * 写单个按钮的本地覆盖（顺序 / 显隐 / 图标 / 分组 / 标题）。
+   *
+   * @param projectRoot 焦点项目根目录；缺省 = 写"所有项目"那一桶（见 `SHARED_LAYOUT_KEY`）。
+   *        客户端总会带上它——不带时只能是外部调用（工具/命令），那时没有焦点可言。
+   */
   async setButtonOverride(
     entry: string,
     override: ButtonOverride,
+    projectRoot?: string,
   ): Promise<ApiResult<{ entry: string }>> {
-    const previous = this.layout.buttons[entry];
-    const merged: ButtonOverride = { ...(previous ?? {}), ...override };
-    const buttons: Record<string, ButtonOverride> = { ...this.layout.buttons, [entry]: merged };
-    const next: LocalLayout = { buttons, ...pickDensity(this.layout.density) };
+    // 在**这个项目自己的**那份上改，不在合并视图上改：合并视图里有 `*` 桶的内容，
+    // 原样写回会把它们复制成本项目专属（之后清理 `*` 就影响不到这个项目了）。
+    const own = ownLayoutOf(this.layoutFile, projectRoot);
+    const merged: ButtonOverride = { ...(own.buttons[entry] ?? {}), ...override };
+    const buttons: Record<string, ButtonOverride> = { ...own.buttons, [entry]: merged };
     try {
-      await writeLayout(this.layoutFile, next);
-      this.layout = next;
-      // 自己刚写过：下次比对时强制重读一次（顺带校验落盘内容）。
-      this.layoutMtimeMs = undefined;
+      await this.persistLayout(withProjectButtons(this.layoutFile, projectRoot, buttons));
       return { ok: true, entry };
     } catch (error) {
       return failure(ERROR_CODES.fs, '写不了本地覆盖文件', String(error));
@@ -1625,44 +1646,56 @@ export class RunDeckManager {
   }
 
   /** 整组重排：把给定顺序写成本地 order（拖拽排序的落点）。 */
-  async reorderButtons(order: string[]): Promise<ApiResult<{ order: string[] }>> {
-    const buttons: Record<string, ButtonOverride> = { ...this.layout.buttons };
+  async reorderButtons(order: string[], projectRoot?: string): Promise<ApiResult<{ order: string[] }>> {
+    const own = ownLayoutOf(this.layoutFile, projectRoot);
+    const buttons: Record<string, ButtonOverride> = { ...own.buttons };
     order.forEach((entry, index) => {
       // 只写这一个字段，不动用户已经调过的图标/分组/标题。
       buttons[entry] = { ...(buttons[entry] ?? {}), order: index };
     });
-    const next: LocalLayout = { buttons, ...pickDensity(this.layout.density) };
     try {
-      await writeLayout(this.layoutFile, next);
-      this.layout = next;
-      // 自己刚写过：下次比对时强制重读一次（顺带校验落盘内容）。
-      this.layoutMtimeMs = undefined;
+      await this.persistLayout(withProjectButtons(this.layoutFile, projectRoot, buttons));
       return { ok: true, order };
     } catch (error) {
       return failure(ERROR_CODES.fs, '写不了本地覆盖文件', String(error));
     }
   }
 
-  /** 设置按钮密度偏好（⚙ 里改，持久化到 layout.json）。 */
-  async setDensity(density: ButtonDensity): Promise<ApiResult<{ density: ButtonDensity }>> {
+  /**
+   * 设置按钮密度偏好（⚙ 里改，持久化到 layout.json）。
+   *
+   * **按项目存**：条目多的项目和条目少的项目需要的档位不一样，一份配置管所有
+   * 工作区是不可能的（见 `store.ts` 顶部）。没有项目根目录时写全局缺省档，
+   * 那是"以后新项目一开始用哪一档"的意思。
+   */
+  async setDensity(density: ButtonDensity, projectRoot?: string): Promise<ApiResult<{ density: ButtonDensity }>> {
     // 在这里也挡一次：调用方不止 HTTP 路由（命令、工具都可能进来）。
     if (density !== 'full' && density !== 'compact' && density !== 'icon') {
       return failure(ERROR_CODES.badRequest, 'density 只能是 full / compact / icon');
     }
-    const next: LocalLayout = { buttons: { ...this.layout.buttons }, density };
     try {
-      await writeLayout(this.layoutFile, next);
-      this.layout = next;
-      // 自己刚写过：下次比对时强制重读一次（顺带校验落盘内容）。
-      this.layoutMtimeMs = undefined;
+      await this.persistLayout(withProjectDensity(this.layoutFile, projectRoot, density));
       return { ok: true, density };
     } catch (error) {
       return failure(ERROR_CODES.fs, '写不了本地覆盖文件', String(error));
     }
   }
 
-  getLayout(): LocalLayout {
-    return this.layout;
+  /** 落盘 + 同步内存（内存里存的是文件原样，不是某个项目的合并结果）。 */
+  private async persistLayout(next: LayoutFile): Promise<void> {
+    await writeLayoutFile(this.layoutPath, next);
+    this.layoutFile = next;
+    // 自己刚写过：下次比对时强制重读一次（顺带校验落盘内容）。
+    this.layoutMtimeMs = undefined;
+  }
+
+  /**
+   * 某项目实际生效的布局（项目层优先，回落 `*` 桶与全局缺省档）。
+   *
+   * @param projectRoot 缺省 = 不给项目，只返回 `*` 桶 + 全局缺省档。
+   */
+  getLayout(projectRoot?: string): LocalLayout {
+    return layoutFor(this.layoutFile, projectRoot);
   }
 
   /* ─────────────────────────── 状态 ─────────────────────────── */
@@ -1704,7 +1737,8 @@ export class RunDeckManager {
       buttons,
       focused,
       focusedEntries: this.focusedEntries(projectRoot),
-      layout: { buttons: { ...this.layout.buttons }, ...pickDensity(this.layout.density) },
+      // 焦点项目的密度与按钮覆盖（项目层 → `*` 桶 → 全局缺省档）。
+      layout: this.getLayout(projectRoot ?? undefined),
       warnings: this.getWarnings(),
       capabilities: this.capabilities(),
       now: Date.now(),

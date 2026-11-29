@@ -379,7 +379,7 @@ export interface RunDeckState {
   focused: FocusedProject | null;
   /** 焦点项目的**全部**条目（`+` 面板要列"所有"，不只是已钉的）。 */
   focusedEntries: ResolvedEntry[];
-  /** 浮动层布局的个人覆盖（顺序、分组、显隐、密度），不进仓库。 */
+  /** 浮动层布局的个人覆盖（顺序、分组、显隐、密度），按焦点项目合并后返回；不进仓库。 */
   layout: LocalLayout;
   warnings: string[];
   capabilities: RunDeckCapabilities;
@@ -388,13 +388,16 @@ export interface RunDeckState {
 }
 
 /**
- * 机器本地的个人覆盖：按钮布局、分组、密度，**不进仓库**。
+ * 一个项目的机器本地覆盖：按钮布局与密度，**不进仓库**。
  * 删掉它一切照常，只是浮动层退回 run.json 的原始顺序。
+ *
+ * 磁盘上的 `layout.json` 是**按项目分组**的（`projects[<项目根目录>]`），每个分组
+ * 就是这个形状；`/state` 返回的是**当前焦点项目**合并后的那一份。见 `store.ts`。
  */
 export interface LocalLayout {
   /** 每个按钮的覆盖（按 entry id 索引）。 */
   buttons: Record<string, ButtonOverride>;
-  /** 用户偏好的密度（缺省 `full`；宽度不够时客户端仍会自动再降一档）。 */
+  /** 该项目偏好的密度（缺省 `full`；宽度不够时客户端仍会自动再降一档）。 */
   density?: ButtonDensity;
 }
 

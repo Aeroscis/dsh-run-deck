@@ -304,7 +304,9 @@ export async function createToolEntry(
   }
   // 与「+」面板一致：建完顺手钉到按钮条（写本机 layout.json）。
   // 钉条失败不推翻"条目已建成"——条目是 run.json 里的真东西，外观才是本机的。
-  const pinned = await manager.setButtonOverride(entryId, { pinned: true });
+  // **带上 projectRoot**：钉住状态按项目存，不带会写成"所有项目"那一桶，
+  // 于是这个项目自己的分组里没有它，`/state` 合并后看着像没钉上。
+  const pinned = await manager.setButtonOverride(entryId, { pinned: true }, projectRoot);
   return {
     ok: true,
     entryId,

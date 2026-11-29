@@ -1040,7 +1040,43 @@ await (async () => {
     assert.equal(x.densityFromPoll('icon', 'full'), null, '本地刚点完整，轮询带回旧图标 → 不许盖');
     assert.equal(x.densityFromPoll('icon', null), 'icon', '本地没改动 → 采纳 host 的值');
     assert.equal(x.densityFromPoll('full', 'full'), 'full', 'host 已经跟上 → 采纳并清掉待确认');
-    assert.equal(x.densityFromPoll(undefined, 'compact'), null, 'host 没写过密度 → 不动');
+    assert.equal(
+      x.densityFromPoll(undefined, 'compact'),
+      null,
+      '同一个项目、host 还没写回来（待确认中）→ 继续顶住',
+    );
+    assert.equal(
+      x.densityFromPoll(undefined, null),
+      'full',
+      '项目没写过密度 → 用默认档（不能留着上一个项目的档位）',
+    );
+
+    /**
+     * 密度**按项目存**：待确认那一档只在它自己的项目里有效。
+     *
+     * 早先待确认没有项目维度，于是在 A 项目里点了"仅图标"、随即切到 B 项目，
+     * B 的轮询值会被判定为"host 还没跟上"而不采纳，B 就顶着 A 的档位不动。
+     */
+    assert.equal(
+      x.densityFromPoll('compact', 'icon', 'D:/p/a', 'D:/p/b'),
+      'compact',
+      '换了项目：旧项目的待确认作废，直接采纳这一轮的轮询值',
+    );
+    assert.equal(
+      x.densityFromPoll('icon', 'icon', 'D:/p/a', 'D:/p/a'),
+      'icon',
+      '同一个项目且 host 已跟上 → 采纳',
+    );
+    assert.equal(
+      x.densityFromPoll('compact', 'full', 'D:/p/a', 'D:/p/a'),
+      null,
+      '同一个项目、host 还是旧值 → 继续顶住',
+    );
+    assert.equal(
+      x.densityFromPoll('compact', null, null, 'D:/p/a'),
+      'compact',
+      '没有待确认时项目无关，照常采纳',
+    );
   });
 
   /* ── 交互级：浮动条悬停接线 ── */
