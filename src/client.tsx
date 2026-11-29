@@ -252,6 +252,19 @@ const ZH: Record<string, string> = {
   settingsSubprocess: '执行通道：可用（按按钮就是真开一个进程跑）',
   settingsSubprocessMissing: '宿主没有可用的执行通道，按钮点了也跑不起来',
   settingsClose: '关闭',
+  /* 官方设置页那一条（全局）：工作区面板里不出现这些 */
+  settingsNav: '运行配置',
+  settingsLoading: '读取中…',
+  settingsRetry: '重试',
+  settingsDefaultDensity: '默认按钮密度',
+  settingsDefaultDensityHint: '还没单独选过档位的工作区用这一档。',
+  settingsGlobalProjects: '工作区',
+  settingsGlobalNoProjects: '还没有任何工作区。',
+  settingsGlobalNoEntries: '没有条目',
+  settingsGlobalRuns: '全部运行',
+  settingsGlobalWarnings: '全部告警',
+  settingsGlobalDiagnostics: '诊断',
+  settingsDataDir: '数据目录',
   errorTitle: '启动失败的原因',
   errorHint: '这是宿主返回的原话。想连带看清单告警就点「全部告警」。',
   errorOpenSettings: '全部告警（⚙）',
@@ -391,6 +404,19 @@ const EN: Record<string, string> = {
   settingsSubprocess: 'Execution: available (buttons really start a process)',
   settingsSubprocessMissing: 'No execution channel available; buttons cannot start processes',
   settingsClose: 'Close',
+  /* official settings section (global): none of these appear in the workspace panel */
+  settingsNav: 'Run configuration',
+  settingsLoading: 'Loading…',
+  settingsRetry: 'Retry',
+  settingsDefaultDensity: 'Default button density',
+  settingsDefaultDensityHint: 'Workspaces without their own choice use this.',
+  settingsGlobalProjects: 'Workspaces',
+  settingsGlobalNoProjects: 'No workspaces yet.',
+  settingsGlobalNoEntries: 'no entries',
+  settingsGlobalRuns: 'All runs',
+  settingsGlobalWarnings: 'All warnings',
+  settingsGlobalDiagnostics: 'Diagnostics',
+  settingsDataDir: 'Data directory',
   errorTitle: 'Why the start failed',
   errorHint: 'This is the host’s own message. Use “All warnings” to see the manifest warnings too.',
   errorOpenSettings: 'All warnings (⚙)',
@@ -655,6 +681,12 @@ const CSS = [
   '.__ru_runProj{flex:none;color:var(--dsw-alias-label-tertiary);font-size:11px;padding:0 5px;border-radius:6px;border:1px solid var(--dsw-alias-border-l2);white-space:nowrap}',
   '.__ru_runLabel{min-width:0;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
   '.__ru_runState{flex:none;color:var(--dsw-alias-label-secondary);font-family:var(--dsw-font-family-mono,monospace);font-size:11px;white-space:nowrap}',
+  // 官方设置页里那一条（全局）：不是弹层，是设置页的一段内容，所以只要排版与间距。
+  '.__ru_settings{display:block;max-width:720px;color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px}',
+  '.__ru_settings .__ru_options{margin:6px 0 10px}',
+  '.__ru_settings .__ru_sep{margin:14px 0 10px}',
+  '.__ru_settings .__ru_kv{grid-template-columns:auto 1fr;gap:6px 16px;margin-bottom:6px}',
+  '.__ru_settings .__ru_runLabel{font-size:12px}',
   // 输出面板：把执行缝本来就攒着的最近几百行接出来摊开看。
   // 输出**一直在被收着**（尾行 800ms 一拍），之前只是没有一个口子亮出来。
   // 字号走 `--ru-out-font`（卡根节点上按档位写进来）：改字号就是改这一个变量，
@@ -1525,6 +1557,12 @@ interface BarActions {
 
 interface BarProps {
   buttons: FloatingButtonView[];
+  /**
+   * **当前工作区**的 run 记录（`state.projectRuns`，不是全部）。
+   *
+   * 条与 ⚙ 面板都是工作区级的东西：按钮只显示这个项目的，那"刚才跑成什么样"
+   * 也只该是这个项目的。跨工作区的总览在官方设置页那一条（`GlobalSettingsSection`）。
+   */
   runs: RunDeckState['runs'];
   density: ButtonDensity;
   runtime: Runtime;
@@ -1562,10 +1600,8 @@ interface BarProps {
   entries: ResolvedEntry[];
   projectRoot: string | null;
   configFile?: string;
+  /** **当前工作区**的告警（`state.projectWarnings`，不是宿主那份全局数组）。 */
   warnings: string[];
-  capabilities: RunDeckState['capabilities'];
-  hostVersion: string;
-  configSource: string;
   onReorder(order: string[]): Promise<void>;
   onPin(entry: string, pinned: boolean): Promise<void>;
   /**
@@ -3788,8 +3824,16 @@ function renderRunRows(runs: RunDeckState['runs'], runtime: Runtime): React.Reac
   );
 }
 
+/**
+ * ⚙ 面板 —— **当前工作区**的配置与状态。
+ *
+ * 这里只放"这个工作区"的东西：项目根、清单文件、按钮密度、这个工作区的 run
+ * 记录与告警。跨工作区的总览（全部运行、全局告警）与插件级诊断（数据目录、
+ * 配置来源、宿主能力、版本号）都在**官方设置**里那一条（`GlobalSettingsSection`）——
+ * 一个面板只回答一个问题，别把两种作用域混在同一屏里。
+ */
 function SettingsPanel(props: BarProps): React.ReactElement {
-  const { runtime, density, capabilities, hostVersion, configSource, warnings, onClosePanel } = props;
+  const { runtime, density, warnings, onClosePanel } = props;
 
   /**
    * 记录分两组：还在跑的、已经结束的。
@@ -3830,8 +3874,6 @@ function SettingsPanel(props: BarProps): React.ReactElement {
             <span className="__ru_val">{props.configFile}</span>
           </>
         ) : null}
-        <span className="__ru_key">{runtime.t('settingsSource')}</span>
-        <span className="__ru_val">{configSource}</span>
       </div>
 
       <div className="__ru_sep" />
@@ -3885,26 +3927,241 @@ function SettingsPanel(props: BarProps): React.ReactElement {
         </>
       ) : null}
 
-      <div className="__ru_sep" />
-      <div className="__ru_kv">
-        <span className="__ru_key">{runtime.t('settingsCapability')}</span>
-        <span className="__ru_val">
-          {capabilities.subprocess
-            ? runtime.t('settingsSubprocess')
-            : `${runtime.t('settingsSubprocessMissing')}${capabilities.subprocessReason !== undefined ? `：${capabilities.subprocessReason}` : ''}`}
-        </span>
-        <span className="__ru_key">{runtime.t('settingsHost')}</span>
-        <span className="__ru_val">v{hostVersion}</span>
-        <span className="__ru_key">{runtime.t('settingsClient')}</span>
-        <span className="__ru_val">v{CLIENT_VERSION}</span>
-      </div>
-
       <div className="__ru_rowActions" style={{ justifyContent: 'flex-end' }}>
         <button type="button" className="__ru_btn" onClick={onClosePanel}>
           {runtime.t('settingsClose')}
         </button>
       </div>
     </div>
+  );
+}
+
+/* ================================================================== *
+ * 官方设置页里那一条：全局（跨工作区）
+ * ================================================================== */
+
+/**
+ * 全局设置 / 总览 —— 挂在官方 **设置 → 运行配置** 那一条上。
+ *
+ * 为什么要有它：⚙ 是工作区级的（这个工作区现在能跑什么），而跨工作区的运行
+ * 记录、全局告警、插件级诊断（数据目录、配置来源、宿主能力、版本）不属于任何
+ * 一个工作区。早先这些全塞在 ⚙ 里，于是同一个面板混着三种作用域，谁也说不清
+ * 某个开关管到哪一层。现在按作用域拆开：工作区的留在 ⚙，全局的来这里。
+ *
+ * 数据来源是 `GET /state` 不带任何查询参数（= 没有焦点项目），返回的就是
+ * 宿主视角的全量：`runs` / `warnings` / `projects` / `dataDir` / `capabilities`。
+ * 这里不新增任何宿主接口。
+ */
+interface GlobalSettingsProps {
+  runtime: Runtime;
+}
+
+function GlobalSettingsSection(props: GlobalSettingsProps): React.ReactElement {
+  const { runtime } = props;
+  const [state, setState] = React.useState<RunDeckState | null>(null);
+  const [error, setError] = React.useState<string | null>(null);
+  const [busy, setBusy] = React.useState(false);
+
+  const load = React.useCallback(async (): Promise<void> => {
+    const result = await pullState(null, null);
+    if (result.ok) {
+      setState(result);
+      setError(null);
+    } else {
+      setError(result.message);
+    }
+  }, []);
+
+  React.useEffect(() => {
+    void load();
+  }, [load]);
+
+  /**
+   * 默认密度 = "还没单独选过档位的工作区用哪一档"。
+   *
+   * 写的是 `layout.json` 的顶层 `defaultDensity`（`POST /density` 不带 projectRoot），
+   * 与工作区面板里那个改的是**不同的字段**：那边写 `projects[<项目>].density`。
+   */
+  const chooseDefaultDensity = async (next: ButtonDensity): Promise<void> => {
+    if (busy) return;
+    setBusy(true);
+    const result = await call('/density', 'POST', { density: next });
+    setBusy(false);
+    if (!result.ok) {
+      setError(result.message);
+      return;
+    }
+    await load();
+  };
+
+  if (state === null) {
+    return (
+      <div className="__ru_settings">
+        {error === null ? (
+          <p className="__ru_popHint">{runtime.t('settingsLoading')}</p>
+        ) : (
+          <>
+            <p className="__ru_error">{error}</p>
+            <button type="button" className="__ru_btn" onClick={() => void load()}>
+              {runtime.t('settingsRetry')}
+            </button>
+          </>
+        )}
+      </div>
+    );
+  }
+
+  return renderGlobalSettingsBody(state, runtime, {
+    onChooseDensity: (next) => void chooseDefaultDensity(next),
+    busy,
+    error,
+  });
+}
+
+/**
+ * 全局设置那一段的正文 —— **普通渲染函数而不是组件**。
+ *
+ * 与 `renderRunRows` 同一个理由：离线自测的假 React 只摊平字面树、不展开嵌套
+ * 组件，所以正文必须能在没有宿主、没有网络的情况下被直接调用检查。
+ * 组件（`GlobalSettingsSection`）只负责取数与写默认密度。
+ */
+function renderGlobalSettingsBody(
+  state: RunDeckState,
+  runtime: Runtime,
+  options: {
+    onChooseDensity(next: ButtonDensity): void;
+    busy: boolean;
+    error: string | null;
+  },
+): React.ReactElement {
+  const { onChooseDensity, busy, error } = options;
+  const defaultDensity = state.layout.density ?? 'full';
+  const densityOptions: Array<{ value: ButtonDensity; label: string }> = [
+    { value: 'full', label: runtime.t('densityFull') },
+    { value: 'compact', label: runtime.t('densityCompact') },
+    { value: 'icon', label: runtime.t('densityIcon') },
+  ];
+  const activeRuns = state.runs.filter((run) => run.status !== 'exited');
+  const finishedRuns = state.runs.filter((run) => run.status === 'exited');
+
+  return (
+    <div className="__ru_settings">
+      <div style={{ marginBottom: 6 }}>{runtime.t('settingsDefaultDensity')}</div>
+      <p className="__ru_popHint" style={{ marginTop: 0 }}>
+        {runtime.t('settingsDefaultDensityHint')}
+      </p>
+      <div className="__ru_options">
+        {densityOptions.map((option) => (
+          <button
+            type="button"
+            key={option.value}
+            className={
+              defaultDensity === option.value ? '__ru_option __ru_optionOn' : '__ru_option'
+            }
+            onClick={() => onChooseDensity(option.value)}
+            disabled={busy}
+          >
+            {option.label}
+          </button>
+        ))}
+      </div>
+
+      <div className="__ru_sep" />
+      <div style={{ marginBottom: 6 }}>{runtime.t('settingsGlobalProjects')}</div>
+      {state.projects.length === 0 ? (
+        <p className="__ru_popHint">{runtime.t('settingsGlobalNoProjects')}</p>
+      ) : (
+        <div className="__ru_runList">
+          {state.projects.map((project) => (
+            <div className="__ru_runRow" key={project.root}>
+              <span className="__ru_runWhere">
+                <span className="__ru_runProj">{project.name}</span>
+                <span className="__ru_runLabel">{project.root}</span>
+              </span>
+              <span className="__ru_runState">
+                {project.entries.length === 0
+                  ? runtime.t('settingsGlobalNoEntries')
+                  : `${project.entries.length}`}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className="__ru_sep" />
+      <div style={{ marginBottom: 6 }}>{runtime.t('settingsGlobalRuns')}</div>
+      {activeRuns.length === 0 && finishedRuns.length === 0 ? (
+        <p className="__ru_popHint">{runtime.t('settingsNoRuns')}</p>
+      ) : (
+        <>
+          {renderRunRows(activeRuns, runtime)}
+          {finishedRuns.length > 0 ? (
+            <>
+              <div style={{ marginBottom: 6, marginTop: 10 }}>
+                {runtime.t('settingsFinishedRuns')}
+              </div>
+              {renderRunRows(finishedRuns, runtime)}
+            </>
+          ) : null}
+        </>
+      )}
+
+      {state.warnings.length > 0 ? (
+        <>
+          <div className="__ru_sep" />
+          <div style={{ marginBottom: 6 }}>{runtime.t('settingsGlobalWarnings')}</div>
+          {state.warnings.map((warning) => (
+            <p className="__ru_popHint" key={warning}>
+              ⚠️ {warning}
+            </p>
+          ))}
+        </>
+      ) : null}
+
+      <div className="__ru_sep" />
+      <div style={{ marginBottom: 6 }}>{runtime.t('settingsGlobalDiagnostics')}</div>
+      <div className="__ru_kv">
+        <span className="__ru_key">{runtime.t('settingsDataDir')}</span>
+        <span className="__ru_val">{state.dataDir}</span>
+        <span className="__ru_key">{runtime.t('settingsSource')}</span>
+        <span className="__ru_val">{state.configSource}</span>
+        <span className="__ru_key">{runtime.t('settingsCapability')}</span>
+        <span className="__ru_val">
+          {state.capabilities.subprocess
+            ? runtime.t('settingsSubprocess')
+            : `${runtime.t('settingsSubprocessMissing')}${
+                state.capabilities.subprocessReason !== undefined
+                  ? `：${state.capabilities.subprocessReason}`
+                  : ''
+              }`}
+        </span>
+        <span className="__ru_key">{runtime.t('settingsHost')}</span>
+        <span className="__ru_val">v{state.pluginVersion}</span>
+        <span className="__ru_key">{runtime.t('settingsClient')}</span>
+        <span className="__ru_val">v{CLIENT_VERSION}</span>
+      </div>
+
+      {error !== null ? <p className="__ru_error">{error}</p> : null}
+    </div>
+  );
+}
+
+/** 设置页左侧导航的图标：与 `icon.svg` 同一个记号（胶囊 + 播放三角 + 运行灯）。 */
+function RunDeckMark(props: { size?: number }): React.ReactElement {
+  const size = props.size ?? 16;
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 36 36"
+      fill="none"
+      data-rd-mark="run-deck"
+      aria-hidden="true"
+    >
+      <rect x="4" y="11" width="28" height="14" rx="7" stroke="currentColor" strokeWidth="2" />
+      <path d="M14.5 14.9L21 18l-6.5 3.1V14.9Z" fill="currentColor" />
+      <circle cx="25.6" cy="18" r="1.7" fill="currentColor" />
+    </svg>
   );
 }
 
@@ -4188,10 +4445,11 @@ function FloatingBarHost(props: HostProps): React.ReactElement | null {
     },
   };
 
+  // 条与 ⚙ 都只认当前工作区（`projectRuns`）：跨工作区的记录在官方设置页那一条。
   return (
     <FloatingBar
       buttons={state.buttons}
-      runs={state.runs}
+      runs={state.projectRuns}
       density={density}
       runtime={runtime}
       busy={busy}
@@ -4223,10 +4481,7 @@ function FloatingBarHost(props: HostProps): React.ReactElement | null {
       entries={state.focusedEntries}
       projectRoot={state.focused?.projectRoot ?? null}
       configFile={state.focused?.configFile}
-      warnings={state.warnings}
-      capabilities={state.capabilities}
-      hostVersion={state.pluginVersion}
-      configSource={state.configSource}
+      warnings={state.projectWarnings}
       onReorder={async (order) => {
         // 顺序也按项目存：不带 projectRoot 会写成"所有项目"的那份，当前项目不受影响。
         await call('/reorder', 'POST', {
@@ -4381,6 +4636,42 @@ const plugin = {
       ),
     );
 
+    /*
+     * 官方设置页的一条：「运行配置」。
+     *
+     * 这是**全局**设置/总览的家：跨工作区的运行记录与告警、默认按钮密度、
+     * 插件级诊断（数据目录、配置来源、宿主能力、版本）。与 ⚙（工作区级）分开，
+     * 是因为一个面板回答不了"这个工作区"和"所有工作区"两个问题。
+     *
+     * 槽位在 0.2.x 才声明：老宿主上 `inject` 的等待永不触发，什么都不注册，
+     * 也不会报错——按钮条照常工作。
+     */
+    slots.inject('settings.section', () =>
+      slots.register(
+        {
+          name: 'settings.section',
+          id: NS,
+          order: 60,
+          label: () => t('settingsNav'),
+          locale: NS,
+        },
+        () => React.createElement(GlobalSettingsSection, { runtime }),
+      ),
+    );
+
+    // 设置页左侧导航的图标：必须与上面那条用同一个 id 才会被渲染（见 dsh-client-ui-settings 的说明）。
+    slots.inject('settings.section.icon', () =>
+      slots.register(
+        { name: 'settings.section.icon', id: NS, label: () => t('settingsNav'), locale: NS },
+        (raw) =>
+          React.createElement(RunDeckMark, {
+            ...(typeof (raw as { size?: unknown } | undefined)?.size === 'number'
+              ? { size: (raw as { size: number }).size }
+              : {}),
+          }),
+      ),
+    );
+
     ctx.logger?.info?.('[dsh-run-deck] client half mounted');
   },
 };
@@ -4409,6 +4700,9 @@ export default Object.assign(plugin, {
     POPUP_OFFSET,
     POPUP_SPACE_VAR,
     RunPreviewCard,
+    RunDeckMark,
+    GlobalSettingsSection,
+    renderGlobalSettingsBody,
     SettingsPanel,
     STACK_LIFT_RULE,
     ansiSpans,

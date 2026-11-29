@@ -777,6 +777,118 @@ await (async () => {
     assert.equal(flat.includes(x.ZH.settingsFinishedRuns), false, '一条记录都没有时不该出现「最近结束」段');
   });
 
+  await check('⚙ 面板只放本工作区的东西：宿主能力 / 版本 / 配置来源 / 数据目录一条都不出现', () => {
+    // 用户的要求："应该全都是当前工作区里的东西，全部工作区的设置……应该在官方的设置入口"。
+    // 这些是插件级 / 全局信息，归官方设置页那一条（GlobalSettingsSection）。
+    const m = mountInteractions('SettingsPanel', {
+      ...baseBarProps,
+      runs: [
+        { runId: 'r1', projectRoot: 'D:/p', entryId: 'a', label: '本工作区的任务', status: 'running', startedAt: 1 },
+      ],
+    });
+    const flat = m.buttonText({ children: m.tree.children });
+    for (const key of ['settingsCapability', 'settingsSubprocess', 'settingsHost', 'settingsClient', 'settingsSource', 'settingsDataDir']) {
+      assert.equal(flat.includes(x.ZH[key]), false, `⚙ 面板里不该出现 ${key}（那是全局的）`);
+    }
+    // 本工作区的东西还在
+    assert.ok(flat.includes('D:/p'), '项目根目录要在');
+    assert.ok(flat.includes('本工作区的任务'), '本工作区的 run 要在');
+  });
+
+  await check('官方设置页那一条：默认密度 / 工作区 / 全部运行 / 全部告警 / 诊断都在', () => {
+    const state = {
+      ok: true,
+      pluginVersion: '9.9.9',
+      dataDir: 'C:/Users/x/.dsh/plugin-data/dsh-run-deck',
+      configSource: 'defaults',
+      projects: [
+        { root: 'D:/a', name: 'a', entries: [{ id: 'x' }], warnings: [] },
+        { root: 'D:/b', name: 'b', entries: [], warnings: [] },
+      ],
+      // 跨工作区：两条来自不同项目
+      runs: [
+        { runId: 'r1', projectRoot: 'D:/a', entryId: 'x', label: '甲的运行', status: 'running', startedAt: 2 },
+        { runId: 'r2', projectRoot: 'D:/b', entryId: 'y', label: '乙的运行', status: 'exited', startedAt: 1, exitCode: 1 },
+      ],
+      projectRuns: [],
+      buttons: [],
+      focused: null,
+      focusedEntries: [],
+      layout: { buttons: {}, density: 'compact' },
+      warnings: ['插件数据目录不可用：测试'],
+      projectWarnings: [],
+      capabilities: { subprocess: true, webServer: true, commands: true, settings: true, canOpenPath: false },
+      now: 1,
+    };
+    const chosen = [];
+    const tree = x.renderGlobalSettingsBody(state, { t: zh }, {
+      onChooseDensity: (next) => chosen.push(next),
+      busy: false,
+      error: null,
+    });
+    const toText = (node) => {
+      const out = [];
+      const walk = (value) => {
+        if (value === null || value === undefined) return;
+        if (Array.isArray(value)) { value.forEach(walk); return; }
+        if (typeof value === 'string') { out.push(value); return; }
+        if (typeof value === 'object') walk(value.children);
+      };
+      walk(node.children);
+      // 拼接**不带分隔符**：`v{version}` 在树里是两段文本，带空格会变成 "v 9.9.9"
+      return out.join('');
+    };
+    const flat = toText(tree);
+
+    // 默认密度：当前档位是 compact，而且三颗选项都在
+    for (const key of ['densityFull', 'densityCompact', 'densityIcon']) {
+      assert.ok(flat.includes(x.ZH[key]), `缺密度选项 ${key}`);
+    }
+    assert.ok(flat.includes(x.ZH.settingsDefaultDensity), '要有「默认按钮密度」这一段');
+
+    // 两个工作区都列出来，没有条目的那个说「没有条目」
+    assert.ok(flat.includes('a') && flat.includes('D:/a'), '工作区 A 要在');
+    assert.ok(flat.includes(x.ZH.settingsGlobalNoEntries), '空工作区要给出说明');
+
+    // 全部运行：跨工作区两条都在，且带项目胶囊
+    assert.ok(flat.includes('甲的运行'), 'A 的运行要在全局总览里');
+    assert.ok(flat.includes('乙的运行'), 'B 的运行要在全局总览里');
+
+    // 全部告警
+    assert.ok(flat.includes('插件数据目录不可用'), '全局告警要在');
+
+    // 诊断：数据目录 / 配置来源 / 能力 / 两个版本
+    assert.ok(flat.includes(state.dataDir), '数据目录要在');
+    assert.ok(flat.includes('defaults'), '配置来源要在');
+    assert.ok(flat.includes(x.ZH.settingsSubprocess), '宿主能力要在');
+    assert.ok(flat.includes('v9.9.9'), 'host 版本要在');
+    assert.ok(flat.includes(`v${x.CLIENT_VERSION}`), 'client 版本要在');
+
+    // 点默认密度会回调（写的是全局缺省档，不带 projectRoot）
+    const buttons = [];
+    const collectButtons = (value) => {
+      if (value === null || value === undefined) return;
+      if (Array.isArray(value)) { value.forEach(collectButtons); return; }
+      if (typeof value !== 'object') return;
+      if (value.type === 'button') buttons.push(value);
+      collectButtons(value.children);
+    };
+    collectButtons(tree);
+    const iconOption = buttons.find((node) => node.children?.some?.((child) => child === x.ZH.densityIcon) || String(node.children).includes(x.ZH.densityIcon));
+    assert.ok(iconOption, '没找到「仅图标」那颗密度钮');
+    iconOption.props.onClick();
+    assert.deepEqual(chosen, ['icon'], '点密度钮要带着那一档回调');
+  });
+
+  await check('官方设置页那一条：还没拿到数据时给「读取中」，不抛错', () => {
+    const m = mountInteractions('GlobalSettingsSection', { runtime: { t: zh } });
+    // 假 React 的 useEffect 是空实现，所以这里看到的就是"首帧"状态
+    const flat = m.buttonText({ children: m.tree.children });
+    assert.ok(flat.includes(x.ZH.settingsLoading), `没数据时要给读取中（实际：${flat}）`);
+    assert.equal(typeof x.RunDeckMark, 'function', '设置页导航图标组件要在');
+    assert.equal(typeof x.GlobalSettingsSection, 'function', '设置页那一条要在');
+  });
+
   /* ── 交互级：编辑面板 ── */
 
   await check('编辑面板：预填清单原样字段、保存调 onUpdateTask(旧id, input)、改 id 成功后提示', async () => {

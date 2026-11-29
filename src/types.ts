@@ -394,7 +394,15 @@ export interface RunDeckState {
   configSource: ConfigSource;
   /** 全部项目根目录的清单（`+` 面板按需展开某个项目时用）。 */
   projects: RunProject[];
+  /**
+   * 全部 run 记录（跨项目）。
+   *
+   * **⚙ 面板不直接用这个**：那是工作区级面板，只该显示 `projectRuns`。
+   * 整份记录是给"跨工作区总览"（官方设置页那一条、以及 tool/命令）用的。
+   */
   runs: RunRecord[];
+  /** **当前焦点项目**的 run 记录（`runs` 里 projectRoot 等于焦点的那些）。 */
+  projectRuns: RunRecord[];
   /** **当前焦点项目**的浮动按钮；没有焦点项目时是空数组。 */
   buttons: FloatingButtonView[];
   /** 当前焦点项目本身；null = 没有。 */
@@ -403,7 +411,16 @@ export interface RunDeckState {
   focusedEntries: ResolvedEntry[];
   /** 浮动层布局的个人覆盖（顺序、分组、显隐、密度），按焦点项目合并后返回；不进仓库。 */
   layout: LocalLayout;
+  /** 全部告警（跨项目 + 插件级）；跨工作区总览用。 */
   warnings: string[];
+  /**
+   * **当前焦点项目**的告警。
+   *
+   * 来源是 `RunProject.warnings`（读那一份 run.json 时的语法/字段问题），
+   * 而不是宿主那个全局数组——后者混着别的项目与插件级故障，
+   * 出现在工作区面板里会让人以为是这个项目的问题。
+   */
+  projectWarnings: string[];
   capabilities: RunDeckCapabilities;
   /** 服务端时间（epoch ms）。 */
   now: number;

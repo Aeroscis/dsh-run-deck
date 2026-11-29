@@ -54,7 +54,7 @@
           "inject",
           "register"
         ],
-        "why": "src/client.tsx 注册对话输入区下方的运行配置栏"
+        "why": "src/client.tsx 注册对话输入区下方的运行配置栏，以及官方设置页里的「运行配置」那一条（settings.section / settings.section.icon）"
       },
       {
         "name": "sessions",
@@ -65,7 +65,9 @@
       }
     ],
     "slots": [
-      "conversation.input.dock"
+      "conversation.input.dock",
+      "settings.section",
+      "settings.section.icon"
     ],
     "packages": [
       "dsh-client-ui-conversation"
