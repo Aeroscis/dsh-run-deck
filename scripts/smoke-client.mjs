@@ -853,9 +853,18 @@ await (async () => {
     }
     assert.ok(flat.includes(x.ZH.settingsDefaultDensity), '要有「默认按钮密度」这一段');
 
-    // 两个工作区都列出来，没有条目的那个说「没有条目」
-    assert.ok(flat.includes('a') && flat.includes('D:/a'), '工作区 A 要在');
-    assert.ok(flat.includes(x.ZH.settingsGlobalNoEntries), '空工作区要给出说明');
+    // 工作区列表**不要**：只读、不能点，侧边栏本来就列着工作区，
+    // 跨工作区的运行记录也已经带着项目胶囊（用户问"这是做啥的"，结论是没必要）。
+    for (const key of ['settingsGlobalProjects', 'settingsGlobalNoProjects', 'settingsGlobalNoEntries']) {
+      assert.equal(Object.keys(x.ZH).includes(key), false, `ZH 不该再有 ${key}`);
+      assert.equal(Object.keys(x.EN).includes(key), false, `EN 不该再有 ${key}`);
+    }
+    assert.equal(flat.includes(x.ZH.settingsGlobalRuns), true, '「全部运行」这一段要在');
+    assert.equal(
+      flat.includes('D:/b'),
+      false,
+      '没有运行记录的工作区不该被列出来——它的路径只可能来自那份没用的工作区清单',
+    );
 
     // 全部运行：跨工作区两条都在，且带项目胶囊
     assert.ok(flat.includes('甲的运行'), 'A 的运行要在全局总览里');

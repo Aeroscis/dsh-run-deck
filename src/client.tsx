@@ -258,9 +258,6 @@ const ZH: Record<string, string> = {
   settingsRetry: '重试',
   settingsDefaultDensity: '默认按钮密度',
   settingsDefaultDensityHint: '还没单独选过档位的工作区用这一档。',
-  settingsGlobalProjects: '工作区',
-  settingsGlobalNoProjects: '还没有任何工作区。',
-  settingsGlobalNoEntries: '没有条目',
   settingsGlobalRuns: '全部运行',
   settingsGlobalWarnings: '全部告警',
   settingsGlobalDiagnostics: '诊断',
@@ -410,9 +407,6 @@ const EN: Record<string, string> = {
   settingsRetry: 'Retry',
   settingsDefaultDensity: 'Default button density',
   settingsDefaultDensityHint: 'Workspaces without their own choice use this.',
-  settingsGlobalProjects: 'Workspaces',
-  settingsGlobalNoProjects: 'No workspaces yet.',
-  settingsGlobalNoEntries: 'no entries',
   settingsGlobalRuns: 'All runs',
   settingsGlobalWarnings: 'All warnings',
   settingsGlobalDiagnostics: 'Diagnostics',
@@ -4078,28 +4072,6 @@ function renderGlobalSettingsBody(
           </button>
         ))}
       </div>
-
-      <div className="__ru_sep" />
-      <div style={{ marginBottom: 6 }}>{runtime.t('settingsGlobalProjects')}</div>
-      {state.projects.length === 0 ? (
-        <p className="__ru_popHint">{runtime.t('settingsGlobalNoProjects')}</p>
-      ) : (
-        <div className="__ru_runList">
-          {state.projects.map((project) => (
-            <div className="__ru_runRow" key={project.root}>
-              <span className="__ru_runWhere">
-                <span className="__ru_runProj">{project.name}</span>
-                <span className="__ru_runLabel">{project.root}</span>
-              </span>
-              <span className="__ru_runState">
-                {project.entries.length === 0
-                  ? runtime.t('settingsGlobalNoEntries')
-                  : `${project.entries.length}`}
-              </span>
-            </div>
-          ))}
-        </div>
-      )}
 
       <div className="__ru_sep" />
       <div style={{ marginBottom: 6 }}>{runtime.t('settingsGlobalRuns')}</div>
