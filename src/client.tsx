@@ -594,7 +594,8 @@ const CSS = [
   '.__ru_helpBox{margin:0 0 10px;padding:8px 10px;border:1px solid var(--dsw-alias-border-l2);border-radius:10px;background:var(--dsw-alias-bg-layer-2);font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);word-break:break-word}',
   '.__ru_helpText{margin:0;white-space:pre-wrap}',
   // 「对 agent 说什么」单独框起来加粗：它和上面那段"表单怎么填"不是一回事，
-  // 混在正文里会被当成说明文字跳过。
+  // 混在正文里会被当成说明文字跳过。**刻意不上红**：红字留给面板里那条常驻提示
+  // （`.__ru_agentTip`）——用户已经主动点开了「?」，这里再用红字只剩噪音。
   '.__ru_helpAgent{margin:8px 0 0;padding:8px 10px;border:1px solid var(--dsw-alias-border-l3);border-radius:8px;background:var(--dsw-alias-bg-layer-1);font-weight:600;color:var(--dsw-alias-label-primary);white-space:pre-wrap}',
   // 「+」面板比别的弹层高：它有表单，展开「更多设置」后行数不少。
   // 上限除了 80vh/620px，同样要夹一道 `--ru-pop-space`——面板越高，越容易撞上"条在屏幕中间"。

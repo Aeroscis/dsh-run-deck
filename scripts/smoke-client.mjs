@@ -1268,6 +1268,22 @@ await (async () => {
     );
   });
 
+  await check('红字只用在常驻位：「?」里那段保持普通字色（用户已主动点开，红字会把强调稀释）', () => {
+    const css = String(x.CSS ?? '');
+    const helpRule = /\.__ru_helpAgent\{[^}]*\}/u.exec(css)?.[0] ?? '';
+    assert.ok(helpRule.length > 0, 'CSS 缺 .__ru_helpAgent');
+    // 分工：常驻位负责「提醒你别漏」（红字加粗），「?」里负责「讲全」（加粗 + 框起来，不上红）。
+    assert.doesNotMatch(
+      helpRule,
+      /state-error|#[a-f0-9]{6}\b.*(?:red|d00|e06)/iu,
+      '「?」里的那段被染红了：红字的意义是抢注意力，放进已点开的框里只剩噪音',
+    );
+    assert.match(helpRule, /font-weight:\s*(?:bold|600|700)/u, '「?」里那段仍要加粗、框起来');
+    // 反过来：常驻那条必须是红的，两边才真的是"一处抢注意力、一处讲全"。
+    const tipRule = /\.__ru_agentTip\{[^}]*\}/u.exec(css)?.[0] ?? '';
+    assert.match(tipRule, /color:var\(--dsw-alias-state-error-primary\)/u, '常驻那条不是红的');
+  });
+
   await check('「+」面板能渲染：基础两栏 / 探测区块 / 展开后的字段都不抛错', () => {
     /** 把假 React 的 JSX 对象树摊平成"类名集合 + 文本数组"。 */
     const collect = (tree) => {
