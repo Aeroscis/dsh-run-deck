@@ -3774,6 +3774,19 @@ function RunPreviewCard(props: RunPreviewCardProps): React.ReactElement {
  * ================================================================== */
 
 /**
+ * 两个项目根目录是不是同一个（客户端侧的降级比较）。
+ *
+ * Windows 上同一个目录会以 `D:\a\b` 与 `d:/a/b` 两种拼法出现；这里只做
+ * 反斜杠归一 + 大小写不敏感的比较（`\` 换成 `/`、去掉结尾的斜杠），
+ * 与宿主 `samePath` 的判定口径一致。只在旧宿主没有 `projectRuns` 时用到。
+ */
+function sameProjectPath(left: string, right: string): boolean {
+  const normalize = (value: string): string =>
+    value.trim().replaceAll('\\', '/').replace(/\/+$/u, '').toLowerCase();
+  return normalize(left) === normalize(right);
+}
+
+/**
  * 一个项目根目录 → 人认得的名字（取最后一段）。
  *
  * ⚙ 面板列的是**全部** run 记录，跨项目；只写 `debug` 分不清是哪个工作区的
@@ -4445,11 +4458,23 @@ function FloatingBarHost(props: HostProps): React.ReactElement | null {
     },
   };
 
-  // 条与 ⚙ 都只认当前工作区（`projectRuns`）：跨工作区的记录在官方设置页那一条。
+  /**
+   * 条与 ⚙ 都只认当前工作区：跨工作区的记录在官方设置页那一条。
+   *
+   * 降级：宿主还是旧代码（这次改了 host，重启前 `/state` 里没有 `projectRuns`）
+   * 时自己按焦点项目筛一遍，而不是传 `undefined` 进去——那会让整条按钮条崩掉。
+   * 旧宿主上的告警同理（那种版本给的 `warnings` 是全局的，宁可不显示也不显示错的）。
+   */
+  const focusedRoot = state.focused?.projectRoot ?? null;
+  const projectRuns =
+    state.projectRuns ??
+    (focusedRoot === null
+      ? []
+      : state.runs.filter((run) => sameProjectPath(run.projectRoot, focusedRoot)));
   return (
     <FloatingBar
       buttons={state.buttons}
-      runs={state.projectRuns}
+      runs={projectRuns}
       density={density}
       runtime={runtime}
       busy={busy}
@@ -4481,7 +4506,7 @@ function FloatingBarHost(props: HostProps): React.ReactElement | null {
       entries={state.focusedEntries}
       projectRoot={state.focused?.projectRoot ?? null}
       configFile={state.focused?.configFile}
-      warnings={state.projectWarnings}
+      warnings={state.projectWarnings ?? []}
       onReorder={async (order) => {
         // 顺序也按项目存：不带 projectRoot 会写成"所有项目"的那份，当前项目不受影响。
         await call('/reorder', 'POST', {
@@ -4726,6 +4751,7 @@ export default Object.assign(plugin, {
     readStoredOutputFont,
     rememberOutputFont,
     restTops,
+    sameProjectPath,
     truncate,
     EN,
     ZH,

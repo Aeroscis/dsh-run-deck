@@ -770,6 +770,13 @@ await (async () => {
     assert.equal(x.projectNameOf('cteno'), 'cteno');
   });
 
+  await check('sameProjectPath：旧宿主没有 projectRuns 时按焦点项目自己筛（大小写 / 斜杠不敏感）', () => {
+    assert.equal(x.sameProjectPath('D:\\a\\b', 'd:/a/b'), true);
+    assert.equal(x.sameProjectPath('D:/a/b/', 'D:/a/b'), true);
+    assert.equal(x.sameProjectPath('D:/a/b', 'D:/a/c'), false);
+    assert.equal(x.sameProjectPath(' D:/a/b ', 'D:/a/b'), true);
+  });
+
   await check('⚙ 面板：没有 run 时两段都给空态，不画空表格', () => {
     const m = mountInteractions('SettingsPanel', { ...baseBarProps, runs: [] });
     const flat = m.buttonText({ children: m.tree.children });
