@@ -276,17 +276,42 @@ export function coerceEntry(raw: unknown): CoercedEntry | undefined {
   return { entry, warnings };
 }
 
-/** 从 label 派生一个稳定 id：小写、非字母数字转 `-`。重复时追加序号。 */
+/**
+ * 从 label 派生一个稳定 id：小写、非字母数字转 `-`。重复时追加序号。
+ *
+ * **纯中文（没有任何 ASCII 字母数字）的 label 不再一律落到 `task`**：
+ * 之前 `诊断：锁与进程` 与 `构建` 都派生成 `task`，第二个才变成 `task-2`，
+ * 于是"哪一条是哪个"在按钮与命令里完全看不出来。现在退化成
+ * `task-<label 的散列>`：仍然不好读，但**按 label 稳定**——同一条 label 在任何
+ * 项目里派生出同一个 id，不同 label 不会撞。
+ *
+ * 想让它可读就显式给 `id`（界面表单与工具都支持）。
+ */
 export function deriveId(label: string, taken: Set<string>): string {
-  const base =
-    label
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/gu, '-')
-      .replace(/^-+|-+$/gu, '') || 'task';
+  const ascii = label
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/gu, '-')
+    .replace(/^-+|-+$/gu, '');
+  const base = ascii.length > 0 ? ascii : `task-${labelHash(label)}`;
   if (!taken.has(base)) return base;
   let suffix = 2;
   while (taken.has(`${base}-${suffix}`)) suffix += 1;
   return `${base}-${suffix}`;
+}
+
+/**
+ * label → 6 位十六进制（FNV-1a，按 UTF-16 码元算）。
+ *
+ * 不用 node:crypto：本文件被 host 与（将来的）client 共用，而且这里只要
+ * "同一字符串给同一串、不同字符串基本不撞"，不是密码学用途。
+ */
+function labelHash(label: string): string {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < label.length; index += 1) {
+    hash ^= label.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(16).padStart(8, '0').slice(0, 6);
 }
 
 export { failure, str, strArray, bool, finiteNumber };

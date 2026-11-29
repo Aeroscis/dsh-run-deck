@@ -10,10 +10,10 @@
  * （见那里的边界说明）；就绪钩子的语义在 hooks.ts。
  */
 import { randomBytes } from 'node:crypto';
-import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
-import { probeSubprocess, renderCommandLine, resolveRunRoute, signalRunTerminal, killRunTerminal, spawnRunTerminal, tapRunTerminal, transition, type TerminalTap } from './exec.js';
+import { probeSubprocess, renderCommandLine, resolveRunRoute, signalRunTerminal, killRunTerminal, spawnRunTerminal, sweepCommandScripts, tapRunTerminal, transition, type TerminalTap } from './exec.js';
 import { initialHookState, observeLine, type HookOutcome, type HookState } from './hooks.js';
 import { detectTasks as detectProjectTasks } from './detect.js';
 import { insertTaskIntoManifestText, removeTaskFromManifestText, replaceTaskInManifestText, retargetButtonsInManifestText } from './manifest-edit.js';
@@ -283,6 +283,9 @@ export class RunDeckManager {
 
   /** 每条 run 的 PTY 输出抓手（按行切好、剥过 ANSI；退出判定看它的 settled）。 */
   private readonly taps = new Map<string, TerminalTap>();
+
+  /** 全文日志写过一次失败之后就闭嘴（盘满 / 只读目录时会每轮都失败）。 */
+  private logWriteFailed = false;
   /** 解析成功的"会话 id → 工作目录"（会话目录只在内存查不到时才读，见 sessionCwdAsync）。 */
   private readonly cwdCache = new Map<string, string>();
 
@@ -379,6 +382,9 @@ export class RunDeckManager {
     } catch {
       this.layoutMtimeMs = undefined;
     }
+    // 顺手清掉上一次宿主进程留下的临时 .bat（正常路径每个都随 run 结算删掉，
+    // 宿主被强杀时会留残渣）。失败只跳过，不影响启动。
+    void sweepCommandScripts().catch(() => undefined);
     await this.refresh();
   }
 
@@ -792,6 +798,9 @@ export class RunDeckManager {
   /* ─────────────────────────── run 登记 ─────────────────────────── */
 
   listRuns(): RunRecord[] {
+    // 先对账：界面上那颗"永远在转圈"的按钮就是被一条僵尸记录喂出来的。
+    // 对账是纯内存判断（看抓手在不在、结算了没），不读盘。
+    this.reapStaleRuns();
     return [...this.runs.values()].sort((left, right) => right.startedAt - left.startedAt);
   }
 
@@ -852,6 +861,12 @@ export class RunDeckManager {
     }
 
     // 同一条目重复跑：提示而不是静默开第二个——长驻服务（isBackground）尤其如此。
+    //
+    // 但**先清理"看起来还在跑、其实进程早没了"的旧记录**：`done` 有时不落定（见
+    // `reconcileRuns` 的两条路），于是后台条目明明已经 exit 1，状态还是 running，
+    // 再点一次就被这条拒绝——使用者只能先 stop 一次才能重来。这里做**完整**对账
+    // （含问一次执行缝），因为这一处正是"用户按了按钮"的时刻，值得多花一次异步探测。
+    await this.reconcileRuns();
     const existing = [...this.runs.values()].find(
       (run) =>
         run.projectRoot === request.projectRoot &&
@@ -861,7 +876,7 @@ export class RunDeckManager {
     if (existing !== undefined) {
       return failure(
         ERROR_CODES.busy,
-        `「${entry.label}」已经有一个进行中的运行`,
+        `「${entry.label}」已经有一个进行中的运行（${existing.runId}）`,
         '先停止它，或用「重跑」停掉旧的再开新的。',
       );
     }
@@ -876,7 +891,7 @@ export class RunDeckManager {
     const commandLine = renderCommandLine(runEntry);
     let handle: DshSubprocessTerminalHandle;
     try {
-      handle = await spawnRunTerminal(route.route, runEntry, commandLine, request.sessionId);
+      handle = await spawnRunTerminal(route.route, runEntry, commandLine, request.sessionId, request.env);
     } catch (error) {
       const message = `起终端失败：${messageOf(error)}`;
       this.recordWarning(message);
@@ -886,6 +901,9 @@ export class RunDeckManager {
 
     const now = Date.now();
     const runId = `run-${now.toString(36)}-${randomBytes(4).toString('hex')}`;
+    // 全程两份输出：`tail`（最近 400 行，给面板与工具）与全文日志文件（给"前面那几屏是
+    // 什么"）。日志文件写不出来不影响运行——它是附加证据，不是执行的一环。
+    const logFile = join(this.logDir(), `${runId}.log`);
     const record: RunRecord = {
       runId,
       projectRoot: request.projectRoot,
@@ -894,12 +912,20 @@ export class RunDeckManager {
       status: 'running',
       startedAt: now,
       background: entry.isBackground,
+      logFile,
       // node-pty 在 Windows/ConPTY 上实测会给出 `pid = 0`（拿不到真 pid），
       // 那就**不记**——面板里显示 "pid 0" 只会让人以为进程没起来。
       ...(handle.pid > 0 ? { pid: handle.pid } : {}),
       ...(request.sessionId !== undefined ? { ownerSessionId: request.sessionId } : {}),
     };
     this.runs.set(runId, record);
+    // 日志文件的第一行：让"这一份是谁的"在文件里自证，不必回头对 run_id。
+    this.appendRunLog(
+      runId,
+      `# ${runId} · ${entry.label} · ${new Date(now).toISOString()}\n`
+        + `# cwd: ${runEntry.cwd}\n`
+        + `# $ ${commandLine}\n`,
+    );
     // 钩子状态随 run 一起建：activeOnStart 决定"进程一起来是否就算已开始"。
     this.hooks.set(runId, initialHookState(entry.problemMatcher?.background?.activeOnStart));
     // 输出从这一刻起就被消费（不读会把 PTY 背压住）；轮询只是来取切好的行。
@@ -924,6 +950,157 @@ export class RunDeckManager {
   }
 
   /**
+   * 对账一遍：状态写着"在跑"、但进程其实已经结束的记录，就地结算掉。
+   *
+   * 为什么需要（实测卡住过用户）：后台条目（`isBackground`）的脚本自己 exit 1 之后，
+   * `tap.settled` 的回调**理论上**会把状态转成 exited；但实测有两条路会让它不落地：
+   *   1. `handle.done` 一直不落定（宿主先收掉 PTY 句柄）→ 抓手在、但 `finished` 永远 false；
+   *   2. 抓手已经被 `settleRun` 收走，记录却还停在 running。
+   * 表现都一样：`run` 回 `[running]`，再点同一颗按钮被"已经有一个进行中的运行"挡住，
+   * 界面上那颗按钮一直转圈，明明进程早没了。用户只能手动 stop 一次才能重来。
+   *
+   * 所以这里**两条线索都看**：
+   *   - 抓手不在 / `tap.finished` → 直接结算（便宜、同步）；
+   *   - 抓手还在但看着"活着"→ 问一次执行缝：`inspectForeground()` 解析不出前台组，
+   *     说明那个 PTY 的进程已经没了（`done` 只是没落定）。这一步是异步的，所以走
+   *     `reconcileRuns()`。
+   *
+   * 同步部分（这里）只做前一条；异步的进程探测见 `reconcileRuns()`。
+   *
+   * @returns 这一轮结算掉的条数（测试用）。
+   */
+  reapStaleRuns(): number {
+    let reaped = 0;
+    for (const record of [...this.runs.values()]) {
+      if (record.status === 'exited') continue;
+      const tap = this.taps.get(record.runId);
+      // 抓手不在 = 已经被 settleRun 收走了（或者从来没建起来）：说明生命期已结束。
+      if (tap === undefined) {
+        this.settleRun(record.runId, { exitCode: null, signal: null });
+        reaped += 1;
+        continue;
+      }
+      if (tap.finished) {
+        // 先取走最后几行，再结算（顺序与 settled 回调一致：证据不能丢）。
+        this.pollOnce(record.runId);
+        this.settleRun(record.runId, tap.outcome ?? { exitCode: null, signal: null });
+        reaped += 1;
+      }
+    }
+    return reaped;
+  }
+
+  /**
+   * 对账的异步部分：问执行缝"这条 PTY 的前台进程组还在不在"。
+   *
+   * 这是第 4 条反馈真正的病根：`handle.done` 不落定时，同步对账看不出任何异常——
+   * 抓手在、`finished` 是 false，于是记录永远 running。唯一的事实来源是执行缝自己的
+   * 观察入口：`inspectForeground()` 在一个已经没有进程的终端上解析不出
+   * `processGroupId`（返回 undefined），而我们正常在跑的 PTY 一定解析得出。
+   *
+   * 判定刻意保守：**只有明确拿到 undefined 才结算**。抛错（服务忙、平台不支持）一律
+   * 当作"不知道"，不动记录——宁可让它多转一圈，也不能把一条真在跑的服务判死。
+   *
+   * @returns 这一轮结算掉的条数。
+   */
+  async reconcileRuns(): Promise<number> {
+    // 先做同步那部分（便宜，覆盖最常见的两条路）。
+    let reaped = this.reapStaleRuns();
+    for (const record of [...this.runs.values()]) {
+      if (record.status === 'exited') continue;
+      const tap = this.taps.get(record.runId);
+      if (tap === undefined || tap.finished) continue; // 上面已经处理过
+      let alive: boolean | undefined;
+      try {
+        const foreground = await tap.handle.inspectForeground();
+        // 拿得到进程组 = 还活着；明确 undefined = 前台已经没有进程了。
+        alive = foreground !== undefined;
+      } catch {
+        // 问不到 ≠ 死了。保守：这一轮不动它。
+        alive = undefined;
+      }
+      if (alive !== false) continue;
+      this.pollOnce(record.runId);
+      this.settleRun(record.runId, tap.outcome ?? { exitCode: null, signal: null });
+      this.deps.log(
+        'info',
+        `run ${record.runId}（${record.label}）的前台进程组已消失，但 done 未落定——按已退出结算`,
+      );
+      reaped += 1;
+    }
+    return reaped;
+  }
+
+  /* ─────────────────────── 全文日志文件 ─────────────────────── */
+
+  /** 日志目录：`<dataDir>/logs`。 */
+  private logDir(): string {
+    return join(this.deps.config().dataDir, 'logs');
+  }
+
+  /** 追加一段到这条 run 的全文日志；写不进去只记一次告警，不影响运行。 */
+  private appendRunLog(runId: string, text: string): void {
+    if (text.length === 0) return;
+    // 路径以 run 记录上那一个为准（`startRun` 建记录时就定了），不在这里再拼一遍——
+    // 两处各拼一次的结果是"写到一个地方、读另一个地方"，而读那边拿到的是 undefined。
+    const target = this.runs.get(runId)?.logFile;
+    if (target === undefined || this.logWriteFailed) return;
+    void (async () => {
+      try {
+        await mkdir(this.logDir(), { recursive: true });
+        await appendFile(target, text, 'utf8');
+      } catch (error) {
+        // 只报一次：盘满 / 只读目录时每 800ms 刷一条日志没有意义。
+        this.logWriteFailed = true;
+        this.recordWarning(`全文日志写不进 ${target}：${messageOf(error)}（运行本身不受影响）`);
+      }
+    })();
+  }
+
+  /**
+   * 读一条 run 的全文日志。
+   *
+   * @param offset 从第几个字符开始（上次读到哪了）；缺省 = 从头。
+   * @param maxChars 最多回多少字符（缺省 8000，避免一次把几十万行塞进模型上下文）。
+   * @returns `text` 是本段内容，`nextOffset` 是下次接着读的位置，`size` 是文件总长。
+   */
+  async readRunLog(
+    runId: string,
+    offset = 0,
+    maxChars = 8000,
+  ): Promise<{ ok: true; text: string; offset: number; nextOffset: number; size: number } | ApiError> {
+    const record = this.runs.get(runId);
+    if (record === undefined) {
+      return failure(
+        ERROR_CODES.notFound,
+        `找不到 id 为 ${runId} 的运行`,
+        '进程退出后它的全文日志文件仍留在 <dataDir>/logs/ 下，但读它要按 run_id 找记录。',
+      );
+    }
+    // 先把"刚产生、还没等到下一轮 800ms 轮询"的行收进日志：这条路径与轮询完全一样
+    // （take() 取走 → 喂钩子 → 落日志），重复调用不会重复记，也不会丢行。
+    this.pollOnce(runId);
+    // 上面那次偶发轮询是异步落盘的，给写文件一个短暂的落地时间。
+    // **不能 unref**：这是等待逻辑本身的唯一把手，unref 掉之后事件循环可能直接退出，
+    // await 永远不落地（离线 smoke 里表现为 "unsettled top-level await"）。
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 30);
+    });
+    const file = record.logFile;
+    if (file === undefined) {
+      return failure(ERROR_CODES.fs, '这条 run 没有全文日志', '日志目录不可写时不会有全文日志。');
+    }
+    let text: string;
+    try {
+      text = await readFile(file, 'utf8');
+    } catch (error) {
+      return failure(ERROR_CODES.fs, `读不了全文日志 ${file}`, messageOf(error));
+    }
+    const start = Number.isFinite(offset) && offset > 0 ? Math.min(offset, text.length) : 0;
+    const limit = Number.isFinite(maxChars) && maxChars > 0 ? Math.min(maxChars, 200_000) : 8000;
+    const slice = text.slice(start, start + limit);
+    return { ok: true, text: slice, offset: start, nextOffset: start + slice.length, size: text.length };
+  }  /**
    * 一条 run 的进程结算：写退出码/信号，状态转 exited，收掉定时器与钩子。
    *
    * 只结算一次（`status === 'exited'` 时直接返回），因为 `stopRun` 会先把状态置成
@@ -1062,6 +1239,10 @@ export class RunDeckManager {
           ...(tap.rawTail().length > 0 ? { rawTail: tap.rawTail().slice(-TAIL_LINES) } : {}),
         });
       }
+      // 全文日志跟着抄一份：`tail` 是环形的、只有 400 行，长输出的前半段会滚掉。
+      // 直接写 `fresh`（这一轮真正从流里取走的行），而不是拿环形 `tail` 做差——
+      // 拿环形做差会在绕回之后停止增长，日志就成了"永远 400 行"的假全文。
+      this.appendRunLog(runId, `${fresh.join('\n')}\n`);
     }
     // 进程已经结算：settleRun 会收尾（这里只保证"最后几行"先喂完）。
     if (tap.finished) this.settleRun(runId, tap.outcome ?? { exitCode: null, signal: null });
@@ -1294,6 +1475,38 @@ export class RunDeckManager {
     if (projectRoot === null) return [];
     const project = this.projects.find((candidate) => samePath(candidate.root, projectRoot));
     return project?.entries ?? [];
+  }
+
+  /**
+   * 一次完整的清单体检（`/run-deck validate` 与工具的 `action=validate` 共用）。
+   *
+   * 为什么不能只是"把读清单时攒的告警念一遍"：`buttons[]` 指向不存在条目这类问题是在
+   * **算按钮**的时候才发现的（`listButtons`），读文件那一步看不出来。手改清单写错字段的
+   * 典型表现正好是"那颗按钮没了 / 永远转圈"，所以体检必须真的把按钮算一遍。
+   *
+   * 副作用只有告警列表：它本来就每轮 `/state` 都会重算（`doRefresh` 会清空重来），
+   * 这里不额外持久化任何东西。
+   */
+  validate(): {
+    ok: true;
+    projects: Array<{ root: string; name: string; configFile?: string; entries: number }>;
+    warnings: string[];
+    totalEntries: number;
+  } {
+    // 算一遍按钮：悬空 buttons[] / 不存在的 entry id 都会在这一步记告警。
+    this.listButtons();
+    const warnings = this.getWarnings();
+    return {
+      ok: true,
+      projects: this.projects.map((project) => ({
+        root: project.root,
+        name: project.name,
+        ...(project.configFile !== undefined ? { configFile: project.configFile } : {}),
+        entries: project.entries.length,
+      })),
+      warnings,
+      totalEntries: this.projects.reduce((sum, project) => sum + project.entries.length, 0),
+    };
   }
 
   /**

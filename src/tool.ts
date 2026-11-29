@@ -42,18 +42,28 @@ export const TOOL_NAME = 'run-deck';
 const TOOL_DESCRIPTION = [
   'Run a configured entry from a project’s .dsh/run-deck/run.json (VS Code tasks.json vocabulary).',
   'The entry must already exist in that manifest: this tool never accepts a free-form command.',
-  'Actions: run, stop, rerun, create, logs.',
+  'Actions: list, validate, run, stop, rerun, create, logs.',
   'Facts worth knowing before calling:',
+  '(0) action=list is the read-only way to see what exists: it returns every project root, every entry id, its command line,',
+  'whether it is background, and that entry’s latest run status. Call it before guessing an id; /run-deck list is the human version.',
   '(1) entry ids belong to one project’s manifest, not to the machine. run resolves entry_id against the projects the host currently knows',
   '(registered workspaces and session cwds). If the entry lives in another directory, pass project_root = that directory (the one containing .dsh/run-deck/run.json).',
   '(2) The command runs with cwd = the project root by default; ${workspaceFolder} in the manifest also expands to the project root.',
   '(3) create only writes the entry into the manifest — it does not start anything. Without project_root it writes into the calling session’s cwd.',
   'It returns entry_id; call action=run to start it. The button appears on the floating bar within ~3s, and editing the manifest by hand is equally valid.',
+  'create accepts either one command line, or — when the line cannot be parsed (powershell -Command "…", arguments with spaces) —',
+  'command = the program alone plus args = the exact argument array; with args, command is no longer split on spaces.',
+  'An unknown parameter name is rejected instead of being silently dropped. Without id, the id is derived from the label',
+  '(labels with no ASCII letters/digits become task-<hash>); pass id explicitly to keep it readable. Pass is_background for a server.',
   '(4) run returns run_id, status, command_line and cwd. Keep run_id: stop, rerun and logs all take it.',
   '(5) Output is not streamed to you. action=logs returns the last N output lines of a run (or of an entry’s latest run);',
-  'add wait_ms to first wait for the run to exit or become ready. Read that tail before guessing why a server did not start — it is the only evidence.',
+  'add wait_ms to first wait for the run to exit or become ready — wait_ms goes up to 120000, so a 1–2 minute build lands in one call.',
+  'Read that tail before guessing why a server did not start: it is the only evidence.',
+  'The whole output is also appended to log_file (returned by run/logs); pass offset to keep reading down that file, or lines for a bigger tail.',
   '(6) The manifest is a per-project file on this machine and may be git-ignored on purpose; writing it never requires committing it.',
-  'Call /run-deck list first when you do not know the entry id.',
+  '(7) An entry whose process already exited never blocks a new run: stale run records are reconciled before the busy check, so a',
+  'background entry that exited on its own can be started again without stop. action=validate checks a manifest and explains every problem.',
+  '(8) run accepts env for this one run (merged over options.env, never written to the manifest) — use it for a temporary HOME / PORT.',
 ].join(' ');
 
 /** 工具的参数 schema（JSON Schema 子集，与 dsh-tool-* 的写法一致）。导出给离线检查：smoke 用 dsh-tools 的 defineTool 原样编译它，schema 写错就当场炸。 */
@@ -61,8 +71,10 @@ export const PARAMETERS = {
   action: {
     type: 'string',
     required: true,
-    enum: ['run', 'stop', 'rerun', 'create', 'logs'],
-    description: 'Which action to take: run / stop / rerun / create / logs.',
+    enum: ['list', 'validate', 'run', 'stop', 'rerun', 'create', 'logs'],
+    description:
+      'Which action to take. list = read-only inventory of every entry (call this before guessing an id); '
+      + 'validate = check a manifest and list every problem; run / stop / rerun / logs; create = write a new entry without starting it.',
   },
   entry_id: {
     type: 'string',
@@ -82,6 +94,13 @@ export const PARAMETERS = {
       'Values for ${input:id} variables the entry references (action=run). Keys are input ids, e.g. {"mode":"web"}. '
       + 'Omit to use manifest defaults; an entry referencing an input without a default fails without these values.',
   },
+  env: {
+    type: 'object',
+    additionalProperties: true,
+    description:
+      'Extra environment variables for THIS run only (action=run), e.g. {"CTENO_HOME":"D:/tmp/cteno","PORT":"5199"}. '
+      + 'Merged over the manifest’s options.env, never written back to the manifest.',
+  },
   run_id: {
     type: 'string',
     description:
@@ -93,27 +112,58 @@ export const PARAMETERS = {
     description:
       'Absolute project root (the directory containing .dsh/run-deck/run.json). '
       + 'For action=create: where to write the entry — defaults to the calling session’s cwd. '
-      + 'For action=run: which project’s manifest entry_id is resolved in — set it when the entry belongs to a project other than the session’s own.',
+      + 'For action=run / validate: which project’s manifest entry_id is resolved in — set it when the entry belongs to a project other than the session’s own.',
   },
   wait_ms: {
     type: 'number',
     description:
-      'Optional for action=run and action=logs: wait up to this many milliseconds (0–30000, default 0) for the run to exit or become ready, '
-      + 'then return the final status and recent output. Use it right after a run that may fail in seconds.',
+      'Optional for action=run and action=logs: wait up to this many milliseconds (0–120000, default 0) for the run to exit or become ready, '
+      + 'then return the final status and recent output. Use it right after a run that may fail in seconds, or for a build that takes a minute.',
   },
   lines: {
     type: 'number',
     description:
       'How many trailing output lines to return (action=logs and waited runs). Default 60, capped at 400.',
   },
+  offset: {
+    type: 'number',
+    description:
+      'For action=logs: character offset into log_file to start reading from (returned by run/logs as log_offset). '
+      + 'Omit for the tail; pass the previous log_next_offset to keep reading a long output downwards.',
+  },
+  log_chars: {
+    type: 'number',
+    description:
+      'For action=logs with offset: how many characters of log_file to return (default 8000, max 200000).',
+  },
   label: {
     type: 'string',
-    description: 'Human-readable name for the new entry. Required for action=create.',
+    description: 'Human-readable name for the new entry. Required for action=create; also sets the default id.',
   },
   command: {
     type: 'string',
     description:
-      'One command line for the new entry, e.g. "npm run dev". Required for action=create.',
+      'For action=create: one command line (e.g. "npm run dev"), OR — when args is given — just the program name. '
+      + 'Required for action=create.',
+  },
+  args: {
+    type: 'array',
+    items: { type: 'string' },
+    description:
+      'For action=create: explicit argument array, e.g. ["-Command","Get-ChildItem | Select-Object Name"]. '
+      + 'With args, command is not split on spaces, so quotes and shell metacharacters survive intact. '
+      + 'Use it whenever the one-line form would mis-split (powershell -Command, paths with spaces).',
+  },
+  id: {
+    type: 'string',
+    description:
+      'For action=create: explicit entry id (letters, digits, dot, underscore, hyphen; max 64). '
+      + 'Omit to derive it from label — labels with no ASCII letters/digits derive task-<hash>, so pass id if you want it readable.',
+  },
+  cwd: {
+    type: 'string',
+    description:
+      'For action=create: working directory relative to the project root (or absolute). Omit for the project root.',
   },
   is_background: {
     type: 'boolean',
@@ -123,7 +173,8 @@ export const PARAMETERS = {
   ready_pattern: {
     type: 'string',
     description:
-      'Regex source (no surrounding slashes); a match marks the run ready, e.g. "(https?://\\S+)". Optional.',
+      'Regex source (no surrounding slashes); a match marks the run ready, e.g. "(https?://\\S+)". Optional. '
+      + 'This is the same thing as problemMatcher.background.endsPattern in the manifest — write the regex source only, no surrounding slashes.',
   },
 } as const;
 
@@ -146,6 +197,35 @@ export const OUTPUT_SCHEMA = {
     cwd: { type: 'string' },
     output: { type: 'string' },
     message: { type: 'string' },
+    /** 这条 run 的全文日志路径（`<dataDir>/logs/<runId>.log`）。 */
+    log_file: { type: 'string' },
+    /** 本次返回的日志片段在全文里的起点（下次带 offset 就是这里）。 */
+    log_offset: { type: 'number' },
+    /** 下一次接着读的位置；等于 `log_size` 说明读完了。 */
+    log_next_offset: { type: 'number' },
+    /** 全文日志总长（字符数）。 */
+    log_size: { type: 'number' },
+    /** action=list / validate：每个条目的清单形态。 */
+    entries: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          entry_id: { type: 'string' },
+          label: { type: 'string' },
+          project_root: { type: 'string' },
+          command_line: { type: 'string' },
+          cwd: { type: 'string' },
+          is_background: { type: 'boolean' },
+          ready_pattern: { type: 'string' },
+          status: { type: 'string' },
+          run_id: { type: 'string' },
+        },
+      },
+    },
+    /** action=validate / list：读清单时记下的问题（坏 JSON、字段类型不对、悬空 buttons[]…）。 */
+    warnings: { type: 'array', items: { type: 'string' } },
   },
 } as const;
 
@@ -199,11 +279,25 @@ function clampLines(value: unknown): number {
   return Math.min(400, Math.round(number));
 }
 
-/** 等待时长：默认 0（立即返回），最多 30 秒。 */
+/** 等待时长：默认 0（立即返回），最多 120 秒（一分钟的构建要能一次等到）。 */
 function clampWaitMs(value: unknown): number {
   const number = typeof value === 'number' ? value : Number(value);
   if (!Number.isFinite(number) || number <= 0) return 0;
-  return Math.min(30_000, Math.round(number));
+  return Math.min(120_000, Math.round(number));
+}
+
+/** 日志起始偏移：缺省/负数 = 0（从头）。 */
+function clampOffset(value: unknown): number {
+  const number = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(number) || number <= 0) return 0;
+  return Math.min(Number.MAX_SAFE_INTEGER, Math.round(number));
+}
+
+/** 一次读多少字符的全文日志：默认 8000，最多 200000。 */
+function clampLogChars(value: unknown): number {
+  const number = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(number) || number <= 0) return 8000;
+  return Math.min(200_000, Math.round(number));
 }
 
 /** 项目根目录比较：大小写不敏感、`\` 与 `/` 等价（Windows 上 `D:\x` 与 `D:/x` 是同一个目录）。 */
@@ -325,6 +419,30 @@ function asInputValues(value: unknown): Record<string, string> | undefined {
 }
 
 /**
+ * 参数里**认不出来的键**。
+ *
+ * 为什么要报错而不是静默忽略（实测被这个坑过）：调用方传了 `args: [...]`，
+ * 旧实现把它当陌生字段丢掉，落盘只剩 `{"command":"python"}`——没有报错、没有告警，
+ * 表现是"我明明写了参数，跑起来只有一个光秃秃的 python"。这种"一口吞掉"比报错难查得多。
+ *
+ * 用 PARAMETERS 自己当白名单，不另立一份清单：加字段时只改一处，不会漂。
+ */
+export function unknownArgs(args: Record<string, unknown>): string[] {
+  const known = new Set(Object.keys(PARAMETERS));
+  return Object.keys(args).filter((key) => !known.has(key));
+}
+
+/** 把上一条的错误说成一句能直接照做的话。 */
+function unknownArgsMessage(keys: string[]): string {
+  const known = Object.keys(PARAMETERS);
+  return (
+    `认不出的参数：${keys.join(', ')}（不会静默忽略——请去掉或改成受支持的写法）。`
+    + `可用参数：${known.join(', ')}。`
+    + (keys.includes('arguments') ? ' 带参数请用 args（字符串数组）。' : '')
+  );
+}
+
+/**
  * 工具参数 → manager 调用。
  *
  * 抽成独立函数是为了可测：注册过程要 `ctx.tools` + 动态 import，离线跑不了；
@@ -349,6 +467,17 @@ export async function dispatchToolArgs(
   const lines = clampLines(args['lines']);
   const waitMs = clampWaitMs(args['wait_ms']);
 
+  // **先挡陌生键**：静默丢弃是"字段被一口吞掉"的根源（见 unknownArgs 的说明）。
+  // 放在最前面，连 list/validate 也一并受管——它们同样不该被喂错字段。
+  const unknown = unknownArgs(args);
+  if (unknown.length > 0) {
+    return flatten({ ok: false, action: action.length > 0 ? action : undefined, message: unknownArgsMessage(unknown) });
+  }
+
+  if (action === 'list' || action === 'validate') {
+    return listOrValidate(host, action, args);
+  }
+
   if (action === 'create') {
     if (host.create === undefined) {
       return flatten({ ok: false, action, message: '这个入口不支持 create' });
@@ -361,6 +490,15 @@ export async function dispatchToolArgs(
     if (missing.length > 0) {
       return flatten({ ok: false, action, message: `action=create 需要 ${missing.join(' 和 ')}` });
     }
+    // args 只收字符串数组：混进数字/对象就是调用方搞错了，报错比"悄悄变成空数组"好。
+    let extraArgs: string[] | undefined;
+    if (args['args'] !== undefined) {
+      if (!Array.isArray(args['args']) || !args['args'].every((item) => typeof item === 'string')) {
+        return flatten({ ok: false, action, message: 'action=create 的 args 必须是字符串数组，例如 ["-Command","Get-ChildItem"]' });
+      }
+      const list = (args['args'] as string[]).filter((item) => item.length > 0);
+      if (list.length > 0) extraArgs = list;
+    }
     let projectRoot =
       typeof args['project_root'] === 'string' ? args['project_root'].trim() : '';
     if (projectRoot.length === 0) projectRoot = host.sessionCwd?.() ?? '';
@@ -371,9 +509,14 @@ export async function dispatchToolArgs(
         message: 'action=create 需要 project_root（或一个能解析出 cwd 的调用会话）',
       });
     }
+    const explicitId = typeof args['id'] === 'string' ? args['id'].trim() : '';
+    const cwd = typeof args['cwd'] === 'string' ? args['cwd'].trim() : '';
     const input: NewTaskInput = {
       label,
       command,
+      ...(explicitId.length > 0 ? { id: explicitId } : {}),
+      ...(cwd.length > 0 ? { cwd } : {}),
+      ...(extraArgs !== undefined ? { args: extraArgs } : {}),
       ...(args['is_background'] === true ? { isBackground: true } : {}),
       ...(typeof args['ready_pattern'] === 'string' && args['ready_pattern'].trim().length > 0
         ? { readyPattern: args['ready_pattern'].trim() }
@@ -405,14 +548,15 @@ export async function dispatchToolArgs(
   if (action === 'run') {
     const entryId = typeof args['entry_id'] === 'string' ? args['entry_id'].trim() : '';
     if (entryId.length === 0) {
-      return flatten({ ok: false, action, message: 'action=run 需要 entry_id（用 /run-deck list 看有哪些 id）' });
+      return flatten({ ok: false, action, message: 'action=run 需要 entry_id（先用 action=list 看有哪些 id）' });
     }
     const requestedRoot = typeof args['project_root'] === 'string' ? args['project_root'].trim() : '';
     // 按 id 精确定位：不按 label 找（label 可重名，不能当接口）。
     const resolved = await resolveEntryForRun(host, requestedRoot, entryId);
     if ('error' in resolved) return flatten({ ok: false, action, entry_id: entryId, message: resolved.error });
     const found = resolved.found;
-    const result = await host.run(found.projectRoot, found.entryId, asInputValues(args['input_values']));
+    const runEnv = asInputValues(args['env']);
+    const result = await host.run(found.projectRoot, found.entryId, asInputValues(args['input_values']), runEnv);
     if (!result.ok) {
       return flatten({
         ok: false,
@@ -493,13 +637,141 @@ export async function dispatchToolArgs(
     const out = flatten({ ok: true, action });
     attachSnapshot(out, finalSnapshot, lines);
     out['message'] = describeStatus(finalSnapshot, waitMs);
+    // 全文日志：`output` 只有尾巴，长输出（pnpm install 500+ 行）里原因常在中间。
+    // 给了 offset 就按 offset 读那一段；没给仍然回尾巴（大多数人只想看最后几行）。
+    const offset = clampOffset(args['offset']);
+    if (finalSnapshot.runId !== undefined && host.readLog !== undefined) {
+      const log = await host.readLog(finalSnapshot.runId, offset, clampLogChars(args['log_chars']));
+      if (log.ok) {
+        out['log_file'] = log.file;
+        out['log_offset'] = log.offset;
+        out['log_next_offset'] = log.nextOffset;
+        out['log_size'] = log.size;
+        // 按 offset 读时 `output` 换成那一段（否则"读中间"这件事对模型不可见）。
+        if (offset > 0) out['output'] = log.text;
+      } else if (offset > 0) {
+        // 明确要了 offset 却读不到：不能装作读到了，也不能因此把尾巴也吞掉。
+        out['message'] = `${String(out['message'] ?? '')}；全文日志读不到：${log.message}`;
+      }
+    }
     return out;
   }
 
   if (action.length === 0) {
-    return flatten({ ok: false, message: '缺少 action（可用 run / stop / rerun / create / logs）' });
+    return flatten({ ok: false, message: '缺少 action（可用 list / validate / run / stop / rerun / create / logs）' });
   }
-  return flatten({ ok: false, message: `未知 action：${action}（可用 run / stop / rerun / create / logs）` });
+  return flatten({
+    ok: false,
+    message: `未知 action：${action}（可用 list / validate / run / stop / rerun / create / logs）`,
+  });
+}
+
+/**
+ * `action=list` 与 `action=validate`：两个**只读**动作。
+ *
+ * 为什么非要它们（实测踩过）：工具描述里写着"先 list"，但 `action` 的枚举里没有
+ * `list`——照着描述调用会直接被参数校验打回，只能自己去翻 `.dsh/run-deck/run.json`。
+ * 描述与实现打架时，模型没有第三条路。
+ *
+ * 两者共用一份数据，区别只在说法：
+ *   - `list`：每个条目一行，带上命令行、是否长驻、最近一次 run 的状态；
+ *   - `validate`：额外把读清单时的告警（坏 JSON、字段类型不对、悬空 `buttons[]`）
+ *     当重点报出来——手改 JSON 写错字段的典型表现是"按钮永远转圈"，
+ *     而这里能直接说出是哪一行不对。
+ */
+function listOrValidate(
+  host: RunDeckToolHost,
+  action: 'list' | 'validate',
+  args: Record<string, unknown>,
+): Record<string, unknown> {
+  const requestedRoot = typeof args['project_root'] === 'string' ? args['project_root'].trim() : '';
+  const inScope = (root: string): boolean => requestedRoot.length === 0 || sameRoot(root, requestedRoot);
+
+  /** 每个 (项目, 条目) 只留最近一次 run。 */
+  const latest = new Map<string, ToolRunSnapshot>();
+  for (const run of host.listRuns?.() ?? []) {
+    const key = `${run.projectRoot ?? ''}::${run.entryId ?? ''}`;
+    const previous = latest.get(key);
+    if (previous === undefined || (run.startedAt ?? 0) > (previous.startedAt ?? 0)) latest.set(key, run);
+  }
+
+  const entries: Array<{
+    entry_id: string;
+    label: string;
+    project_root: string;
+    command_line: string;
+    cwd: string;
+    is_background: boolean;
+    ready_pattern?: string;
+    status?: string;
+    run_id?: string;
+  }> = [];
+
+  const projects = (host.listProjects?.() ?? []).filter((project) => inScope(project.root));
+  if (projects.length > 0) {
+    for (const project of projects) {
+      for (const entry of project.entries) {
+        const run = latest.get(`${project.root}::${entry.id}`);
+        entries.push({
+          entry_id: entry.id,
+          label: entry.label,
+          project_root: project.root,
+          command_line: entry.commandLine,
+          cwd: entry.cwd,
+          is_background: entry.isBackground,
+          ...(entry.readyPattern !== undefined ? { ready_pattern: entry.readyPattern } : {}),
+          ...(run?.status !== undefined ? { status: run.status } : {}),
+          ...(run?.runId !== undefined ? { run_id: run.runId } : {}),
+        });
+      }
+    }
+  } else {
+    // 没有 listProjects（老测试替身 / 精简宿主）时退回 listEntries：少几个展示字段，
+    // 但 `list` 仍然给出 id，不至于整个动作不可用。
+    for (const item of host.listEntries().filter((candidate) => inScope(candidate.projectRoot))) {
+      const run = latest.get(`${item.projectRoot}::${item.entryId}`);
+      entries.push({
+        entry_id: item.entryId,
+        label: item.label ?? item.entryId,
+        project_root: item.projectRoot,
+        command_line: item.commandLine ?? '',
+        cwd: item.cwd ?? '',
+        is_background: item.isBackground === true,
+        ...(run?.status !== undefined ? { status: run.status } : {}),
+        ...(run?.runId !== undefined ? { run_id: run.runId } : {}),
+      });
+    }
+  }
+
+  const warnings = host.listWarnings?.() ?? [];  const out: Record<string, unknown> = {
+    ok: true,
+    action,
+    entries,
+    ...(warnings.length > 0 ? { warnings } : {}),
+  };
+  if (requestedRoot.length > 0) out['project_root'] = requestedRoot;
+
+  if (entries.length === 0) {
+    out['message'] =
+      '这个项目里没有条目（或那个目录下没有 .dsh/run-deck/run.json）。'
+      + '要新建一条用 action=create；手写清单同样有效。';
+    return out;
+  }
+  const roots = [...new Set(entries.map((entry) => entry.project_root))];
+  const active = entries.filter((entry) => entry.status !== undefined && entry.status !== 'exited');
+  const lines = [
+    `${entries.length} 个条目，分属 ${roots.length} 个项目根目录。`,
+    ...(active.length > 0
+      ? [`进行中：${active.map((entry) => `${entry.entry_id}[${entry.status}]`).join(', ')}`]
+      : []),
+    action === 'validate'
+      ? warnings.length > 0
+        ? `清单告警 ${warnings.length} 条（见 warnings）。`
+        : '清单读得动，没有发现告警。'
+      : '要跑一条用 action=run + entry_id；别的目录的条目带上 project_root。',
+  ];
+  out['message'] = lines.join(' ');
+  return out;
 }
 
 /**
@@ -549,11 +821,23 @@ async function resolveEntryForRun(
 
 /** 供 `dispatchToolArgs` 用的最小 manager 面（也便于测试替身）。 */
 export interface RunDeckToolHost {
-  listEntries(): Array<{ projectRoot: string; entryId: string }>;
+  /**
+   * 条目清单。`label` / `commandLine` / `cwd` 等是可选补充——只给 id 的测试替身
+   * 仍然能跑 action=run / logs（那些动作只要指针），action=list 才会用到补充字段。
+   */
+  listEntries(): Array<{
+    projectRoot: string;
+    entryId: string;
+    label?: string;
+    commandLine?: string;
+    cwd?: string;
+    isBackground?: boolean;
+  }>;
   run(
     projectRoot: string,
     entryId: string,
     inputValues?: Record<string, string>,
+    env?: Record<string, string>,
   ): Promise<{ ok: boolean; message?: string; hint?: string } & ToolRunSnapshot>;
   stop(runId: string): Promise<{ ok: boolean; message?: string; hint?: string; entryId?: string } & ToolRunSnapshot>;
   rerun(runId: string): Promise<{ ok: boolean; message?: string; hint?: string; entryId?: string } & ToolRunSnapshot>;
@@ -567,6 +851,41 @@ export interface RunDeckToolHost {
   getRun?(runId: string): ToolRunSnapshot | undefined;
   /** 全部 run 记录（action=logs 按 entry_id 找最近一次；可选）。 */
   listRuns?(): ToolRunSnapshot[];
+  /**
+   * 按项目分组的完整条目信息（action=list / validate 用；可选）。
+   *
+   * 与 `listEntries` 的区别：这里带命令行、cwd、就绪正则——`list` 的价值就在于
+   * 让人（和模型）不用去翻 run.json 就知道"这条到底跑什么"。
+   */
+  listProjects?(): Array<{
+    root: string;
+    name: string;
+    entries: Array<{
+      id: string;
+      label: string;
+      commandLine: string;
+      cwd: string;
+      isBackground: boolean;
+      readyPattern?: string;
+    }>;
+    warnings?: string[];
+  }>;
+  /** 全部清单告警（action=validate 用；可选）。 */
+  listWarnings?(): string[];
+  /**
+   * 读全文日志的一段（action=logs 带 offset 时用；可选）。
+   *
+   * 返回值里 `file` 是日志路径——把它给模型，它就知道"完整日志在哪"，
+   * 不必再靠反复调 logs 往前翻。
+   */
+  readLog?(
+    runId: string,
+    offset: number,
+    maxChars: number,
+  ): Promise<
+    | { ok: true; text: string; offset: number; nextOffset: number; size: number; file: string }
+    | { ok: false; message: string }
+  >;
 }
 
 /**
@@ -643,11 +962,12 @@ export async function registerRunDeckTool(
       const ownerSessionId = exec?.agent?.id;
       const callHost: RunDeckToolHost = {
         listEntries: host.listEntries,
-        run: (projectRoot, entryId, inputValues) =>
+        run: (projectRoot, entryId, inputValues, runEnv) =>
           manager.startRun({
             projectRoot,
             entryId,
             ...(inputValues !== undefined ? { inputValues } : {}),
+            ...(runEnv !== undefined ? { env: runEnv } : {}),
             ...(ownerSessionId !== undefined ? { sessionId: ownerSessionId } : {}),
           }),
         stop: (runId) => manager.stopRun(runId),
@@ -667,6 +987,35 @@ export async function registerRunDeckTool(
         },
         getRun: (runId) => manager.getRun(runId),
         listRuns: () => manager.listRuns(),
+        // action=list / validate：带命令行与就绪正则，模型不必回头翻 run.json。
+        listProjects: () =>
+          manager.listProjects().map((project) => ({
+            root: project.root,
+            name: project.name,
+            warnings: project.warnings,
+            entries: project.entries.map((entry) => ({
+              id: entry.id,
+              label: entry.label,
+              commandLine: renderCommandLine(entry),
+              cwd: entry.cwd,
+              isBackground: entry.isBackground,
+              ...(entry.problemMatcher?.background?.endsPattern !== undefined
+                ? { readyPattern: entry.problemMatcher.background.endsPattern }
+                : {}),
+            })),
+          })),
+        listWarnings: () => {
+          // 体检要**真的把按钮算一遍**：悬空 `buttons[]`、指向不存在条目的声明都是在那一步
+          // 才发现的（见 manager.validate 的说明）。`list` 不算——它只要条目清单。
+          if (args['action'] === 'validate') manager.listButtons();
+          return manager.getWarnings();
+        },
+        readLog: async (runId, offset, maxChars) => {
+          const read = await manager.readRunLog(runId, offset, maxChars);
+          if (!read.ok) return { ok: false, message: read.message };
+          const file = manager.getRun(runId)?.logFile ?? '';
+          return { ...read, file };
+        },
       };
       const result = await dispatchToolArgs(args, callHost);
       // 成功时补上命令行和 cwd——让模型（和人）一眼看出"这一条到底跑什么"。
@@ -734,6 +1083,37 @@ export function renderToolResult(value: Record<string, unknown>): string {
   const lines: string[] = [];
 
   const name = label ?? entryId ?? 'run';
+  if (action === 'list' || action === 'validate') {
+    const entries = Array.isArray(value['entries']) ? (value['entries'] as Array<Record<string, unknown>>) : [];
+    lines.push(
+      action === 'list'
+        ? `📋 ${entries.length} 个条目`
+        : `🩺 清单检查：${entries.length} 个条目`,
+    );
+    for (const item of entries) {
+      const id = item['entry_id'] === undefined ? '?' : String(item['entry_id']);
+      const itemLabel = item['label'] === undefined ? '' : String(item['label']);
+      const background = item['is_background'] === true ? ' 🔁' : '';
+      const itemStatus = item['status'] === undefined ? '' : ` [${String(item['status'])}]`;
+      const root = item['project_root'] === undefined ? '' : `  (${String(item['project_root'])})`;
+      lines.push(`  • ${itemLabel || id} — id: ${id}${background}${itemStatus}${root}`);
+      const commandLine = item['command_line'] === undefined ? '' : String(item['command_line']);
+      if (commandLine.length > 0) lines.push(`      $ ${commandLine}`);
+      const readyPattern = item['ready_pattern'];
+      if (readyPattern !== undefined) lines.push(`      ready_pattern: ${String(readyPattern)}`);
+    }
+    // 告警是 validate 的重点：手改清单写错字段的表现就是"按钮永远转圈"，
+    // 这里必须把原话给出来，否则读了也等于没读。
+    const warnings = Array.isArray(value['warnings']) ? (value['warnings'] as unknown[]) : [];
+    if (warnings.length > 0) {
+      lines.push('--- 告警 ---');
+      for (const warning of warnings) lines.push(`  ⚠ ${String(warning)}`);
+    }
+    const message = text('message');
+    if (message !== undefined) lines.push(message);
+    return lines.join('\n');
+  }
+
   if (action === 'create') {
     lines.push(`✅ 已创建「${name}」${entryId !== undefined ? `（id: ${entryId}）` : ''} — 只写清单，未启动`);
   } else if (action === 'logs') {
@@ -762,6 +1142,18 @@ export function renderToolResult(value: Record<string, unknown>): string {
   if (action === 'logs') {
     if (exitCode !== undefined) lines.push(`exit_code: ${exitCode}`);
     if (signal !== undefined) lines.push(`signal: ${signal}`);
+  }
+  // 全文日志的位置与进度：模型据此知道"还能往下读"，不用再猜有没有更多输出。
+  const logFile = text('log_file');
+  if (logFile !== undefined) lines.push(`log_file: ${logFile}`);
+  const logNext = text('log_next_offset');
+  const logSize = text('log_size');
+  if (logFile !== undefined && logNext !== undefined && logSize !== undefined) {
+    lines.push(
+      logNext === logSize
+        ? `全文日志已读到末尾（${logSize} 字符）`
+        : `全文日志 ${logSize} 字符，已读到 ${logNext}；要往后读用 action=logs + run_id + offset=${logNext}`,
+    );
   }
   const message = text('message');
   if (message !== undefined) lines.push(message);

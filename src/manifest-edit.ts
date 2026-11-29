@@ -89,6 +89,38 @@ export function splitCommandLine(line: string): CommandLineSplit {
   return { ok: true, tokens };
 }
 
+/**
+ * 显式给了 `args[]` 时的收敛：`command` 只当程序名，参数原样接在后面。
+ *
+ * 为什么需要这条：`splitCommandLine` 对 `powershell -Command "Get-ChildItem | …"`
+ * 会拆出 `["powershell", "-Command", "Get-ChildItem | …"]`（引号被剥掉），交给
+ * `cmd /c` 拼回去时那个 `|` 就成了**真的管道**——命令被 shell 重新解释了一遍。
+ * 带空白或 shell 元字符的参数根本无法用"一行命令"表达，只能由调用方显式给数组。
+ *
+ * 给了 `args` 之后 `command` **不再拆分**：`command: "powershell -NoProfile"` 会被当成
+ * 一个叫这个名字的可执行文件。这是有意的——两种写法不能混着猜。
+ */
+export function splitExplicitArgs(command: string, args: string[]): CommandLineSplit {
+  const program = command.trim();
+  if (program.length === 0) return { ok: false, message: '给了 args 但 command 是空的' };
+  // program 里带空白 = 调用方把"程序 + 参数"混着写了。这种事不猜，直接拒。
+  if (/\s/u.test(program)) {
+    return {
+      ok: false,
+      message: `给了 args 时 command 只能是一个程序名，不能带空格（收到：${program}）`,
+    };
+  }
+  for (const arg of args) {
+    if (CONTROL_TEXT.test(arg)) {
+      return { ok: false, message: '参数里不能有换行或控制字符' };
+    }
+  }
+  return { ok: true, tokens: [program, ...args] };
+}
+
+/** 换行与控制字符（与 newtask.ts 的 CONTROL 同义，这里只用于参数）。 */
+const CONTROL_TEXT = /[\u0000-\u001f\u007f]/u;
+
 /* ─────────────────────────── JSONC 扫描 ─────────────────────────── */
 
 /** 跳过一段字符串（`start` 指向开头的引号），返回闭引号之后的位置。 */

@@ -210,13 +210,27 @@ export interface NewTaskInput {
   command: string;
   /** 工作目录；可含 `${workspaceFolder}`。留空 = 项目根目录。 */
   cwd?: string;
+  /**
+   * 显式参数数组。
+   *
+   * 给了它，`command` 就**不再按空格拆分**——`command` 是程序本身，`args` 是它的参数。
+   * 这是"命令行解析不了"的情形（`powershell -Command "…"`、参数里带空格的路径）唯一的
+   * 正确写法。不给则沿用 `splitCommandLine` 拆一行命令。
+   */
+  args?: string[];
   /** 额外环境变量（值里可含变量）。 */
   env?: Record<string, string>;
   /** 长驻：跑完不退出。 */
   isBackground?: boolean;
   /** 分组标记（只影响展示与 `group` 字段）。 */
   group?: TaskGroup;
-  /** 显式 id（留空由 label 派生）。 */
+  /**
+   * 显式 id（留空由 label 派生）。
+   *
+   * 派生规则只看 label 里的 ASCII 字母数字：`构建 (debug)` → `debug`，
+   * 纯中文的 label 派生出 `task-<6 位散列>`（稳定、可预期，但不好记）。
+   * 想让它可读就自己给 `id`。
+   */
   id?: string;
   /** 就绪正则 → `problemMatcher.background.endsPattern`。 */
   readyPattern?: string;
@@ -317,6 +331,14 @@ export interface RunRecord {
    * ⚙ 面板 / 就绪判定 / 模型工具继续认 `tail`。
    */
   rawTail?: string[];
+  /**
+   * 这条 run 的**全文日志**路径（`<dataDir>/logs/<runId>.log`）。
+   *
+   * `tail` 只有最近 400 行，是面板展示用的；全文落盘是为了回答"前面那几屏是什么"
+   * ——模型排错时只给尾巴，长输出（`pnpm install` 500 行）里真正的原因往往在中间。
+   * 文件写不出来时这个字段不存在（不影响运行）。
+   */
+  logFile?: string;
   /**
    * 这条 run 就绪后**接力**起的下一条 entry（manifest 里的 `onReady`）。
    *
@@ -456,6 +478,13 @@ export interface StartRunRequest {
    * promptString 是 default）；两者都没有、且这条 entry 引用了它 → 拒绝执行。
    */
   inputValues?: Record<string, string>;
+  /**
+   * 本次运行临时叠加的环境变量（与 `options.env` 同一个合并语义，优先级更高）。
+   *
+   * 只影响这一次运行，**不写进清单**：`CTENO_HOME=<临时目录>`、`PORT=5199` 这类
+   * "换一下看看"的值不该被固化到项目文件里。要给所有运行都带上，写清单的 `options.env`。
+   */
+  env?: Record<string, string>;
 }
 
 /** 统一错误体（与 dsh-temptask 一致，便于两端复用习惯）。 */
