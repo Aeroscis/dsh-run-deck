@@ -104,7 +104,9 @@ dsh plugin --profile <profile> add D:/path/to/dsh-run-deck
   指向不存在条目的 `onReady`、说了要开地址却没给 URL 正则——一律拒绝写入并说明原因
 - 该目录还没有 `.dsh/run-deck/run.json` 时，会连清单一起创建
 - 候选区里常驻一行加粗红字：不想自己填就对 agent 说「帮我加一个跑 dev server 的按钮」，
-  它会写进同一个 `run.json`；改已有条目到 `☰`「管理」点「编辑」，或让它直接改这个文件
+  它会写进同一个 `run.json`；改已有条目到 `☰`「管理」点「编辑」，或让它直接改这个文件。
+  标题旁 `?` 里另有一整段同样的说法（更全），那段保持普通字色——红字只用在常驻位，
+  在已经点开的帮助框里再染红只会稀释重点
 
 标题旁的 `?` 展开面板说明。
 
@@ -229,14 +231,41 @@ dsh plugin --profile <profile> add D:/path/to/dsh-run-deck
 
 | action | 参数 | 作用 |
 | --- | --- | --- |
-| `run` | `entry_id`（+ `input_values?` / `project_root?` / `wait_ms?` / `lines?`） | 按 id 发起。`input_values` 是 `${input:id}` 的本次取值；`wait_ms` 让调用等一会儿（≤30s）再返回状态 |
+| `list` | （+ `project_root?`） | **只读**：列出已加载项目里的全部条目 id、命令行、是否长驻、该条目最近一次运行的状态 |
+| `validate` | （+ `project_root?`） | **只读**：同 `list` 的数据，重点报出读清单时的告警（坏 JSON、字段类型不对、悬空 `buttons[]`） |
+| `run` | `entry_id`（+ `input_values?` / `env?` / `project_root?` / `wait_ms?` / `lines?`） | 按 id 发起。`input_values` 是 `${input:id}` 的本次取值；`env` 是**只影响这一次**的环境变量（叠在 `options.env` 之上，不写回清单）；`wait_ms` 让调用等一会儿（≤120s）再返回状态 |
 | `stop` | `run_id` | 停掉一个 run |
 | `rerun` | `run_id` | 停掉旧的再开新的 |
-| `logs` | `run_id` 或 `entry_id`（+ `wait_ms?` / `lines?`） | 读这条 run 最近几行输出；给 `entry_id` 时取该条目最近一次运行 |
-| `create` | `label` + `command`（+ `project_root?` / `is_background?` / `ready_pattern?`） | 加一个启动按钮，与 `+` 面板同一条链路，按钮 3 秒内出现；**只写清单，不启动** |
+| `logs` | `run_id` 或 `entry_id`（+ `wait_ms?` / `lines?` / `offset?` / `log_chars?`） | 读这条 run 最近几行输出；给 `entry_id` 时取该条目最近一次运行。全文日志同时落盘，结果里的 `log_file` 是它的路径，带 `offset` 可接着往后读 |
+| `create` | `label` + `command`（+ `args?` / `id?` / `cwd?` / `project_root?` / `is_background?` / `ready_pattern?`） | 加一个启动按钮，与 `+` 面板同一条链路，按钮 3 秒内出现；**只写清单，不启动** |
 
 成功返回里带 `entry_id`、`project_root`、`run_id`、`status`、`exit_code`、`command_line`、`cwd`，
 有输出时还带最近 `lines` 行（默认 60）。模型看到的就是这些文本，不需要去翻界面或宿主日志。
+
+**认不出的参数会被拒绝，不会被静默丢掉。** 早先传 `args` 会被整段吞掉，落进清单的只剩一个
+光秃秃的 `command`——没有报错，也没有告警，跑起来才发现参数没了。现在多余或拼错的键直接报错并列出可用参数。
+
+`create` 的两种写法，按"这一行能不能被解析"选：
+
+```jsonc
+// 一行命令：按空格 + 引号拆成 command + args
+{ "command": "npm run dev" }
+
+// 显式数组：给了 args，command 就只是程序名，不再拆分。
+// 引号、管道、带空格的路径原样保住——powershell -Command "…" 只能这么写。
+{ "command": "powershell", "args": ["-NoProfile", "-Command", "Get-ChildItem | Select-Object Name"] }
+```
+
+清单里的 `"args": [...]` 本来就是数组，所以手写这一条同样有效。
+
+> **Windows 上的引号**：插件的命令行要经过 `cmd /d /s /c`，而 node-pty 会再给整串加一层
+> 引号并把内层 `"` 转义成 `\"`——`cmd` 只剥最外那层，于是带空格的参数会被打碎。
+> 插件现在把命令行写进一个临时 `.bat` 再执行，引号由 `cmd` 在批处理内部解析，
+> `"two words"` 与 `-Command "… | …"` 都能原样到达子进程。临时脚本在
+> `<临时目录>/dsh-run-deck/`，跑完即删。
+
+`id` 由 `label` 派生：取里面的 ASCII 字母数字（`构建 (debug)` → `debug`）。**纯中文的 label
+派生成 `task-<6 位散列>`**——稳定、不会多条撞成同一个 `task`，但不好记，想要可读的 id 就自己给。
 
 几条容易踩的事实，工具描述里也写死了：
 
@@ -244,6 +273,8 @@ dsh plugin --profile <profile> add D:/path/to/dsh-run-deck
 - 命令的 `cwd` 默认是项目根目录，`${workspaceFolder}` 也展开成项目根目录。
 - `create` 只写清单；`run` 返回的 `run_id` 要留着，`stop` / `rerun` / `logs` 都要它。
 - 输出不会流式推给模型，要看"脚本为什么没起来"必须调 `logs`（或 `run` 带 `wait_ms`）。
+- 进程已经退出的条目**不会再挡住下一次运行**：调用前会把陈旧记录对一遍账，后台条目自己 exit 1
+  之后可以直接重跑，不必先 `stop`。
 
 所以你可以直接对 agent 说「帮我加一个跑 npm run dev 的按钮」，它会调用这个工具把条目写进
 项目的 `run.json`。直接手改 `run.json` 同样有效。
@@ -259,6 +290,7 @@ dsh plugin --profile <profile> add D:/path/to/dsh-run-deck
 | --- | --- | --- |
 | 这个项目有哪些启动项 | 项目里的 `.dsh/run-deck/run.json` | 由项目决定（可以提交，也可以 `.gitignore`） |
 | 我怎么看它（顺序、显隐、图标、分组、密度） | `<pluginDataDir>/layout.json`，**按项目分组** | 否，本机私有 |
+| 某一次运行的全文输出 | `<pluginDataDir>/logs/<runId>.log` | 否，本机私有；可随时删 |
 
 `run.json` 是「这个项目有什么」，`layout.json` 是「我怎么看它」。删掉 `layout.json` 一切照常，
 按钮条退回 `run.json` 的原始声明。后者**只影响展示**，没有任何字段能改 `command` / `args` / `cwd`。
@@ -283,6 +315,10 @@ dsh plugin --profile <profile> add D:/path/to/dsh-run-deck
 ## 已知限制
 
 - **只实现 `type: shell`**。VS Code 的 `process` 类型要 argv 数组，本插件不做
+- **Windows 上每次运行会写一个临时 `.bat`**（承载命令行，绕开 `cmd /c` 的引号二次转义）。
+  它落在 `<临时目录>/dsh-run-deck/`，跑完就删；宿主被强杀时留的那个在下一次启动时清掉
+- **`%VAR%` 在批处理里会被展开**。这是 `type: shell` 的语义（`cmd /c` 下同样如此），
+  不是插件额外做的转换；要原样传递就用 `^%` 转义或改用 `powershell`
 - **不支持 `dependsOn` / `steps`**。需要编排就在命令里用 `&&`
 - **`presentation` 里只有 `reveal` 有对应效果**。`panel`、`clear` 收下字段但不生效——
   输出本来就是每条 run 独立、开跑即新
@@ -290,7 +326,8 @@ dsh plugin --profile <profile> add D:/path/to/dsh-run-deck
 - **没有执行通道时按钮跑不起来**。⚙ 面板会说明，而不是静默失败
 - **无默认值的 `promptString` 条目不会被启动自动跑**（自动运行无法交互）
 - **就绪判定依赖脚本输出**。脚本什么都不打印时只能靠进程退出判断，长驻服务会一直显示「正在跑」而不会变绿
-- **输出只保留最近约 200 行**。更早的内容要看脚本自己的日志文件
+- **面板与工具里只保留最近约 200 / 400 行**。更早的内容看那条 run 的全文日志
+  （`<pluginDataDir>/logs/<runId>.log`，工具结果里的 `log_file`）；脚本自己的日志文件同样有效
 - **停止后仍要确认端口是否释放**。停止时插件按一路累积的后代记录终止整棵进程树；
   中间进程若已重新挂父，可能漏杀，表现为端口仍被占用。重启 DSH 会清理它自己管的进程树
 
