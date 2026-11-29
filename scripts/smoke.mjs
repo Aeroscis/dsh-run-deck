@@ -3693,6 +3693,51 @@ await check('reconcileRuns：前台进程组还在（拿得到 id）时绝不动
   assert.equal(manager.getRun(started.runId)?.status, 'running');
 });
 
+await check('已结束的 run 记录只留最近若干条，其余从内存里丢掉（界面不该堆出一屏"进行中"）', async () => {
+  // 用户报的现象：⚙ 面板的「进行中的运行」列着一串 `Cteno · debug · exited · exit 0`，
+  // 明明早就不在跑了。病根不止界面那一处——`runs` 这个 Map 只增不删，
+  // 每点一次按钮就多一条记录，`/state` 每 2.5 秒把它们全部推给界面。
+  const manifest = {
+    version: '2.0.0',
+    tasks: [{ label: 'debug', id: 'debug', command: 'python' }],
+  };
+  const { manager, root, runtime } = await makeManager(manifest);
+
+  const KEEP = 20; // 与 manager.ts 的 KEEP_FINISHED_RUNS 对齐
+  const total = KEEP + 5;
+  const ids = [];
+  for (let index = 0; index < total; index += 1) {
+    const started = await manager.startRun({ projectRoot: root, entryId: 'debug' });
+    assert.equal(started.ok, true, `第 ${index + 1} 次起跑应当成功：${started.message ?? ''}`);
+    ids.push(started.runId);
+    runtime.exit(0);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+
+  assert.equal(runtime.calls.spawn.length, total);
+  const kept = manager.listRuns();
+  assert.equal(kept.length, KEEP, `内存里最多留 ${KEEP} 条已结束记录，实际 ${kept.length}`);
+  // 自己退出的那条要立刻能重跑（修剪不能把"当前这条"也删掉）
+  assert.ok(kept.some((run) => run.runId === ids.at(-1)), '最近一条必须还在');
+
+  // 顺序仍按 startedAt 倒序：界面第一行是最近那条
+  for (let index = 1; index < kept.length; index += 1) {
+    assert.ok(kept[index - 1].startedAt >= kept[index].startedAt, 'listRuns 必须按 startedAt 倒序');
+  }
+
+  // 修剪只碰已结束的：正在跑的一条都不能动
+  const live = await manager.startRun({ projectRoot: root, entryId: 'debug' });
+  assert.equal(live.ok, true);
+  for (let index = 0; index < 3; index += 1) {
+    runtime.exit(0);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.ok(
+      manager.listRuns().some((run) => run.runId === live.runId),
+      `正在跑的 ${live.runId} 被当成历史删掉了`,
+    );
+  }
+});
+
 await check('单次运行的 env 叠在 options.env 之上（不写回清单，只影响这一次）', async () => {
   const manifest = {
     version: '2.0.0',

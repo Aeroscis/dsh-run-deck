@@ -668,6 +668,58 @@ await (async () => {
     assert.deepEqual(editCalls, ['piscellum/client'], '点「编辑」要带上那一行的 entry id');
   });
 
+  /* ── 交互级：⚙ 面板里 run 记录的分组 ── */
+
+  await check('⚙ 面板：只有 `exited` 才进「最近结束」，标题写着"进行中"的那段绝不列历史', () => {
+    // 用户报的现象：面板上「进行中的运行」下面列着一串 `Cteno · debug · exited · exit 0`，
+    // "明明没在运行了"。两条独立的毛病：界面不过滤（全量铺出来），宿主也从不清记录。
+    const runs = [
+      { runId: 'r1', projectRoot: 'D:/p', entryId: 'a', label: '还在跑的服务', status: 'running', startedAt: 300 },
+      { runId: 'r2', projectRoot: 'D:/p', entryId: 'b', label: '刚结束的一次', status: 'exited', startedAt: 200, exitCode: 0 },
+      { runId: 'r3', projectRoot: 'D:/p', entryId: 'c', label: '更早结束的一次', status: 'exited', startedAt: 100, exitCode: 1 },
+    ];
+    const m = mountInteractions('SettingsPanel', { ...baseBarProps, runs });
+
+    // 段落标题与说明都在（中英各一份）
+    for (const key of ['settingsRuns', 'settingsNoRuns', 'settingsFinishedRuns', 'settingsFinishedHint']) {
+      assert.ok(Object.keys(x.ZH).includes(key), `ZH 缺 ${key}`);
+      assert.ok(Object.keys(x.EN).includes(key), `EN 缺 ${key}`);
+    }
+
+    // 「进行中」与「最近结束」两段都要真的画出那几行（先前是整块铺出来、不分段）
+    const keys = m.inTree(m.tree, (node) =>
+      typeof node.props?.className === 'string' && node.props.className.split(/\s+/u).includes('__ru_key'),
+    );
+    const labels = keys.map((node) => m.buttonText(node)).filter((text) => text.length > 0);
+    assert.ok(labels.includes('还在跑的服务'), '进行中的那条要列出来');
+    assert.ok(labels.includes('刚结束的一次'), '已结束的也要能看到（末次输出是排错证据）');
+    assert.ok(labels.includes('更早结束的一次'));
+
+    // 关键断言：`exited` 那两行的**状态文字**不能出现在「进行中」那段之下。
+    // 段标题的顺序就是分组边界：`settingsRuns` 之后、`settingsFinishedRuns` 之前的文案
+    // 里不许有 exited。
+    const flat = m.buttonText({ children: m.tree.children });
+    const activeStart = flat.indexOf(x.ZH.settingsRuns);
+    const finishedStart = flat.indexOf(x.ZH.settingsFinishedRuns);
+    assert.ok(activeStart >= 0, '「进行中的运行」这段标题没画出来');
+    assert.ok(finishedStart > activeStart, '「最近结束」要排在「进行中」之后');
+    const activeSection = flat.slice(activeStart, finishedStart);
+    assert.ok(activeSection.includes('还在跑的服务'), '进行中的那条要在「进行中」段里');
+    assert.equal(activeSection.includes('刚结束的一次'), false, '已结束的不许混在「进行中」段里');
+    assert.equal(activeSection.includes('exited'), false, '「进行中」段里出现 exited 就是没过滤干净');
+    assert.ok(
+      flat.slice(finishedStart).includes('刚结束的一次'),
+      '「最近结束」段里要列已退出那条',
+    );
+  });
+
+  await check('⚙ 面板：没有 run 时两段都给空态，不画空表格', () => {
+    const m = mountInteractions('SettingsPanel', { ...baseBarProps, runs: [] });
+    const flat = m.buttonText({ children: m.tree.children });
+    assert.ok(flat.includes(x.ZH.settingsNoRuns), '没有进行中的 run 要给出空态文案');
+    assert.equal(flat.includes(x.ZH.settingsFinishedRuns), false, '一条记录都没有时不该出现「最近结束」段');
+  });
+
   /* ── 交互级：编辑面板 ── */
 
   await check('编辑面板：预填清单原样字段、保存调 onUpdateTask(旧id, input)、改 id 成功后提示', async () => {

@@ -242,6 +242,8 @@ const ZH: Record<string, string> = {
   settingsProject: '项目根目录',
   settingsRuns: '进行中的运行',
   settingsNoRuns: '没有进行中的运行',
+  settingsFinishedRuns: '最近结束',
+  settingsFinishedHint: '这些已经跑完了，只是还把末次输出留着；下面那句是它自己的输出。',
   settingsWarnings: '告警',
   settingsDensity: '按钮密度',
   settingsVersion: '版本',
@@ -380,6 +382,8 @@ const EN: Record<string, string> = {
   settingsProject: 'Project root',
   settingsRuns: 'Active runs',
   settingsNoRuns: 'No active runs',
+  settingsFinishedRuns: 'Recently finished',
+  settingsFinishedHint: 'These already exited; their last output is kept below each one.',
   settingsWarnings: 'Warnings',
   settingsDensity: 'Button density',
   settingsVersion: 'Version',
@@ -3727,8 +3731,56 @@ function RunPreviewCard(props: RunPreviewCardProps): React.ReactElement {
  * ⚙ 设置面板
  * ================================================================== */
 
+/**
+ * 一组 run 记录（⚙ 面板里「进行中的运行」与「最近结束」两段共用）。
+ *
+ * 抽出来只为让两段长得一样：`label · status · pid · exit · url · 接力` 一行，
+ * 下面再挂这条自己的末次输出。面板是"排查为什么没起来"的地方，
+ * 所以状态与输出必须挨着同一行，不能分到两个区块去。
+ *
+ * **刻意写成普通渲染函数而不是组件**：离线自测的假 React 只摊平字面树、不展开
+ * 嵌套组件，做成 `<RunRows/>` 时那几行在自测里根本看不见——而这个面板的分段
+ * 正是要靠自测盯住的（"标题写进行中、下面列历史"就是它漏过去的）。
+ * 直接调用它是同步展开，真假 React 得到同一棵树。
+ */
+function renderRunRows(runs: RunDeckState['runs'], runtime: Runtime): React.ReactElement {
+  return (
+    <div className="__ru_kv">
+      {runs.map((run) => (
+        <React.Fragment key={run.runId}>
+          <span className="__ru_key">{run.label}</span>
+          <span className="__ru_val">
+            {run.status}
+            {run.pid !== undefined && run.pid > 0 ? ` · pid ${run.pid}` : ''}
+            {run.exitCode !== undefined && run.exitCode !== null ? ` · exit ${run.exitCode}` : ''}
+            {run.ready?.url !== undefined ? ` · ${run.ready.url}` : ''}
+            {/* onReady 接力：点一个按钮却跑起来两条，界面必须说出来（manifest 里写的） */}
+            {run.chainedTo !== undefined ? ` · → ${run.chainedTo}（onReady）` : ''}
+          </span>
+          {/* 脚本自己没起来时，唯一说得清原因的就是它自己的输出 */}
+          {run.tail !== undefined && run.tail.length > 0 ? (
+            <span className="__ru_key" style={{ gridColumn: '1 / -1' }}>
+              <pre className="__ru_runTail">{run.tail.join('\n')}</pre>
+            </span>
+          ) : null}
+        </React.Fragment>
+      ))}
+    </div>
+  );
+}
+
 function SettingsPanel(props: BarProps): React.ReactElement {
   const { runtime, density, capabilities, hostVersion, configSource, warnings, onClosePanel } = props;
+
+  /**
+   * 记录分两组：还在跑的、已经结束的。
+   *
+   * 分组的唯一依据是 `status`——`exited` 就是结束了，别的（starting / running /
+   * ready / stopping）都算没结束。别拿 `pid` 或 `exitCode` 猜：`pid` 在 ConPTY 上
+   * 常常拿不到（记 0 就不写），`exitCode` 在被强制关掉时是 null。
+   */
+  const activeRuns = props.runs.filter((run) => run.status !== 'exited');
+  const finishedRuns = props.runs.filter((run) => run.status === 'exited');
 
   /**
    * 选一档密度：走 `onSetDensity`（壳里先改本地再写回 host）。
@@ -3780,31 +3832,27 @@ function SettingsPanel(props: BarProps): React.ReactElement {
 
       <div className="__ru_sep" />
       <div style={{ marginBottom: 6 }}>{runtime.t('settingsRuns')}</div>
-      {props.runs.length === 0 ? (
+      {activeRuns.length === 0 ? (
         <p className="__ru_popHint">{runtime.t('settingsNoRuns')}</p>
       ) : (
-        <div className="__ru_kv">
-          {props.runs.map((run) => (
-            <React.Fragment key={run.runId}>
-              <span className="__ru_key">{run.label}</span>
-              <span className="__ru_val">
-                {run.status}
-                {run.pid !== undefined && run.pid > 0 ? ` · pid ${run.pid}` : ''}
-                {run.exitCode !== undefined && run.exitCode !== null ? ` · exit ${run.exitCode}` : ''}
-                {run.ready?.url !== undefined ? ` · ${run.ready.url}` : ''}
-                {/* onReady 接力：点一个按钮却跑起来两条，界面必须说出来（manifest 里写的） */}
-                {run.chainedTo !== undefined ? ` · → ${run.chainedTo}（onReady）` : ''}
-              </span>
-              {/* 脚本自己没起来时，唯一说得清原因的就是它自己的输出 */}
-              {run.tail !== undefined && run.tail.length > 0 ? (
-                <span className="__ru_key" style={{ gridColumn: '1 / -1' }}>
-                  <pre className="__ru_runTail">{run.tail.join('\n')}</pre>
-                </span>
-              ) : null}
-            </React.Fragment>
-          ))}
-        </div>
+        renderRunRows(activeRuns, runtime)
       )}
+
+      {/*
+        已结束的**另起一段**并标明状态。
+        早先这里把 `props.runs` 整个铺出来、块标题却写着「进行中的运行」，
+        于是跑过的每一次都堆在标题下面（同名条目几行 `exited · exit 0`），
+        看起来就是"明明没在运行，却列了一屏正在运行"。状态与分组现在对得上。
+      */}
+      {finishedRuns.length > 0 ? (
+        <>
+          <div style={{ marginBottom: 6, marginTop: 10 }}>{runtime.t('settingsFinishedRuns')}</div>
+          <p className="__ru_popHint" style={{ marginTop: 0 }}>
+            {runtime.t('settingsFinishedHint')}
+          </p>
+          {renderRunRows(finishedRuns, runtime)}
+        </>
+      ) : null}
 
       {warnings.length > 0 ? (
         <>

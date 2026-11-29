@@ -147,6 +147,17 @@ const CATALOG_RETRY_MS = 5000;
 const TAIL_LINES = 200;
 
 /**
+ * 内存里保留多少条**已结束**的 run 记录。
+ *
+ * 记录里带着最多 200 行输出尾巴，而 `/state` 每 2.5 秒把**全部**记录一起推给界面。
+ * 早先这个 Map 只增不删，于是点几次按钮就留几条：界面上 ⚙ 的「进行中的运行」越堆越多
+ * （实测 5 条同名的 `Cteno · debug · exited`，被当成"明明没在跑却还显示在跑"），
+ * 每轮轮询的响应体也跟着长。留最近这么几条足够回答"刚才那条怎么样"；
+ * 更早的全文日志仍在 `<dataDir>/logs/` 下，只是不能再按 runId 查了。
+ */
+const KEEP_FINISHED_RUNS = 20;
+
+/**
  * 启动自动跑等服务物化的重试节奏：每 3 秒试一次、最多 10 次（约 30 秒）。
  * 启动那刻 `subprocess` / `workspaceRegistry` 常常还没在本 fiber 作用域里
  * （README §1 的已知事实），等一会儿它们就来了；30 秒还不在说明真的没有。
@@ -1128,10 +1139,32 @@ export class RunDeckManager {
       }),
     );
     this.hooks.delete(runId);
+    this.pruneFinishedRuns();
     this.deps.log(
       'info',
       `run ${runId} 结束：${record.label}（exit=${outcome.exitCode ?? 'null'}，signal=${outcome.signal ?? 'null'}）`,
     );
+  }
+
+  /**
+   * 已结束的记录只留最近 `KEEP_FINISHED_RUNS` 条，更早的丢掉。
+   *
+   * 这是内存卫生，不是状态判断：`status !== 'exited'` 的**一条都不动**（那条可能真在跑）。
+   * 早先这个 Map 只增不删，⚙ 面板的「进行中的运行」于是把每次点过的历史全列出来，
+   * 看起来就是"明明没在运行，却堆了一屏正在运行"。
+   *
+   * 两条收尾路径（`settleRun` / `stopRun`）都要调——`stopRun` 是直接把状态改成 exited
+   * 的，不走 `settleRun`。
+   */
+  private pruneFinishedRuns(): void {
+    const finished = [...this.runs.values()]
+      .filter((record) => record.status === 'exited')
+      .sort((left, right) => right.startedAt - left.startedAt);
+    if (finished.length <= KEEP_FINISHED_RUNS) return;
+    for (const record of finished.slice(KEEP_FINISHED_RUNS)) {
+      this.runs.delete(record.runId);
+      this.hooks.delete(record.runId);
+    }
   }
 
   /* ─────────────────────────── 事件钩子（第 3 步） ─────────────────────────── */
@@ -1329,6 +1362,8 @@ export class RunDeckManager {
     this.runs.set(runId, updated);
     this.stopPolling(runId);
     this.hooks.delete(runId);
+    // 走这条路也得分一次账：`stopRun` 直接把状态改掉、不进 `settleRun`。
+    this.pruneFinishedRuns();
     this.deps.log('info', `停止 run ${runId}：${record.label}（已发 SIGINT）`);
     return { ok: true, ...updated };
   }
