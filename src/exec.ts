@@ -216,6 +216,17 @@ const TERMINATE_GRACE_MS = 3000;
  *     `sweepCommandScripts()` 清掉（见下）。
  *   - `%VAR%` 在批处理里会被展开（和 `cmd /c` 一样，符合 `type: shell` 语义）。
  *   - 退出码靠 `exit /b %ERRORLEVEL%` 透传，`handle.done` 的 exitCode 仍是脚本自己的。
+ *   - 文件里**不能出现非 ASCII**，除非先切代码页：见下面 `chcp 65001` 那段说明。
+ *
+ * Windows 的中文环境（活动代码页 936）会踩一个坑：这个临时 `.bat` 是用 UTF-8 写的，
+ * 而 `cmd` 读批处理时按**当前控制台代码页**解码。于是命令行里的中文路径
+ * （`bin\启动.bat`）被当成 GBK 字节拆开，变成 `bin\鍚姩.bat`，
+ * cmd 找不到该文件，报一句「不是内部或外部命令」——而同一个脚本双击是好的。
+ * 实测四种走法只有「UTF-8 文件 + 936 控制台」坏；同一份文件首行切到 65001 就能过。
+ * 所以正文前两行保持纯 ASCII（`@echo off` / `chcp 65001`），先切代码页再执行命令。
+ *
+ * 代码页切成 65001 之后，子进程的输出也按 UTF-8 走，与这里
+ * `handle.output.setEncoding('utf8')` 的解码口径一致（此前 936 的输出会被当 UTF-8 读）。
  */
 async function writeCommandScript(
   commandLine: string,
@@ -228,7 +239,10 @@ async function writeCommandScript(
     const script = join(dir, `run-${randomBytes(6).toString('hex')}.bat`);
     // `@echo off` 免得把命令行本身回显进输出；末尾显式透传退出码。
     // 用 CRLF：cmd 对只带 LF 的 .bat 会把整个文件当成一行。
-    const body = `@echo off\r\n${commandLine.replace(/[\r\n]+/gu, ' ')}\r\nexit /b %ERRORLEVEL%\r\n`;
+    // `chcp 65001` 紧跟在 `@echo off` 后面：文件是 UTF-8 写的，不先切代码页，
+    // 936 控制台会把命令行里的中文路径按 GBK 解码成乱码（详见上面那段说明）。
+    // 这一段本身是纯 ASCII，所以在任何代码页下都能正确读到。
+    const body = `@echo off\r\nchcp 65001 >nul\r\n${commandLine.replace(/[\r\n]+/gu, ' ')}\r\nexit /b %ERRORLEVEL%\r\n`;
     await writeFile(script, body, 'utf8');
     return {
       script,
