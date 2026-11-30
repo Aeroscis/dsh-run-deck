@@ -4,6 +4,18 @@
 
 发布渠道：npm [`@aeroscis/dsh-run-deck`](https://www.npmjs.com/package/@aeroscis/dsh-run-deck) · 源码 <https://github.com/Aeroscis/dsh-run-deck>
 
+## [0.1.6] - 2026-12-01
+
+### 修复
+
+- **含中文路径的条目在中文 Windows 上起不来**（0.1.5 的回归）：0.1.5 为了修「参数里带空格」，
+  把命令行写进 `%TEMP%\dsh-run-deck\run-xxxxxx.bat` 再执行，文件用 UTF-8 存盘；而 `cmd` 读批处理
+  按**控制台代码页**解码，中文环境是 936。于是 `cmd /c bin\启动.bat` 被读成
+  `bin\鍚姩.bat`，报一句「不是内部或外部命令」，同一个脚本双击却正常。现在生成的临时脚本
+  在 `@echo off` 之后先 `chcp 65001 >nul` 再执行命令，非 ASCII 路径恢复可用；
+  顺带让子进程输出按 UTF-8 走，与 `handle.output` 的解码口径一致。
+  触发条件是命令行里出现非 ASCII（中文目录名、中文脚本名），纯 ASCII 项目不受影响。
+
 ## [0.1.5] - 2026-11-30
 
 ### 新增
