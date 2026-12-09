@@ -4,6 +4,24 @@
 
 发布渠道：npm [`@aeroscis/dsh-run-deck`](https://www.npmjs.com/package/@aeroscis/dsh-run-deck) · 源码 <https://github.com/Aeroscis/dsh-run-deck>
 
+## [Unreleased]
+
+### 新增
+
+- **可以按工作区隐藏按钮条**：⚙ 面板多一行「在这个工作区隐藏按钮条」，隐藏状态写进
+  `layout.json` 的项目分组（`projects[<项目根目录>].hidden: true`），默认显示。
+  隐藏后整条（含 `+` / `☰` / `⚙`）不再出现，这个工作区里声明了 `runOn: "folderOpen"`
+  的条目也不再随宿主启动自动跑；显式的 `/run-deck run` / `stop` 与 run-deck 工具照常。
+- **官方设置 → 运行配置 → 已隐藏的工作区**：逐行列出被隐藏的工作区并给「取消隐藏」。
+  列表来自 `layout.json` 的项目键，所以工作区从侧栏移除后仍能恢复；取消隐藏后，
+  那个工作区开着的会话在下一轮轮询（2.5 秒）把条带回来，不用刷新页面。
+
+### 说明
+
+- 隐藏记录只存在本机 `layout.json` 里，不写 `run.json`：空目录没有清单也要能隐藏，
+  而且 `run.json` 可能进 git，隐藏是"我怎么看它"而不是"这个项目有什么"。
+- 隐藏不会停掉已经在跑的进程；要停用 `/run-deck stop` 或 run-deck 工具。
+
 ## [0.1.6] - 2026-12-01
 
 ### 修复
