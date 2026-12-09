@@ -266,6 +266,7 @@ const ZH: Record<string, string> = {
   settingsBar: '按钮条',
   settingsHideBar: '在这个工作区隐藏按钮条',
   settingsHideBarHint: '隐藏后可在 设置 → 运行配置 → 已隐藏的工作区 恢复。',
+  settingsHideBarOldHost: '宿主还是旧版本：重启 DSH NEXT 后这里才能用。',
   settingsHideBarRunning: '还有条目在跑；隐藏后可用 /run-deck stop 停，或回来取消隐藏。',
   settingsHiddenWorkspaces: '已隐藏的工作区',
   settingsHiddenHint: '这些工作区不显示按钮条；任务与命令仍然可用。',
@@ -425,6 +426,7 @@ const EN: Record<string, string> = {
   settingsBar: 'Button bar',
   settingsHideBar: 'Hide the button bar in this workspace',
   settingsHideBarHint: 'Restore it under Settings → Run configuration → Hidden workspaces.',
+  settingsHideBarOldHost: 'This host build is older: restart DSH NEXT to use it.',
   settingsHideBarRunning: 'Some entries are still running; use /run-deck stop afterwards, or unhide to stop them.',
   settingsHiddenWorkspaces: 'Hidden workspaces',
   settingsHiddenHint: 'These workspaces do not show the bar; their tasks and commands still work.',
@@ -585,6 +587,9 @@ const CSS = [
   '.__ru_fixed{background:var(--dsw-alias-interactive-bg-active)}',
   '.__ru_btnActive{box-shadow:inset 0 0 0 1px var(--dsw-alias-state-success-primary)}',
   '.__ru_errorBtn{color:var(--dsw-alias-state-error-primary)}',
+  // 破坏性动作（隐藏这个工作区的按钮条）：红字 + 红描边。
+  // 朴素透明按钮在条里和普通文字长得一样，点之前看不出这是"会改状态"的那颗。
+  '.__ru_btnDanger{color:var(--dsw-alias-state-error-primary);border:1px solid var(--dsw-alias-state-error-primary);font-weight:600}',
   '.__ru_btnLabel{min-width:0;overflow:hidden;text-overflow:ellipsis}',
   // ── 图标：**定尺**的方框，不跟着密度变 ──
   // 图标是 emoji / 字形，宽度本来就不一样（`👁` 比 `▶` 宽），直接内联进胶囊会
@@ -814,7 +819,16 @@ async function call<T>(path: string, method: 'GET' | 'POST', body?: unknown): Pr
       credentials: 'same-origin',
     });
     if (!response.ok) {
-      return { ok: false, code: 'HTTP', message: `HTTP ${response.status} ${response.statusText}` };
+      // 404/405 几乎只有一个原因：宿主进程还是旧代码（`/hidden` 这类新路由没挂上），
+      // 而页面已经刷新到新版。把"重启 DSH NEXT"写进 hint，别让人对着一句裸的
+      // HTTP 405 猜是插件坏了还是自己点错了。
+      const staleHost = response.status === 404 || response.status === 405;
+      return {
+        ok: false,
+        code: 'HTTP',
+        message: `HTTP ${response.status} ${response.statusText}`,
+        ...(staleHost ? { hint: '宿主还是旧版本：重启 DSH NEXT 后再试' } : {}),
+      };
     }
     return (await response.json()) as ApiResult<T>;
   } catch (error) {
@@ -1608,6 +1622,13 @@ interface BarProps {
    * 官方设置 → 运行配置 → 已隐藏的工作区。
    */
   onHideBar(): Promise<ApiResult<unknown>>;
+  /**
+   * 宿主是否已经支持隐藏（旧版 `/state` 里没有 `hiddenProjects`）。
+   *
+   * 旧宿主上按钮禁用并说明原因——否则点下去只会得到一条 `HTTP 405`，
+   * 看上去像插件坏了，其实是宿主还没重启。
+   */
+  hideSupported: boolean;
   onOpenError(): void;
   /** 输出悬浮卡当前"钉"在哪条 entry（卡片头部的图钉按钮控制；null = 没钉，悬停才出现）。 */
   pinnedEntry: string | null;
@@ -3931,15 +3952,19 @@ function SettingsPanel(props: BarProps): React.ReactElement {
       <div style={{ marginBottom: 6 }}>{runtime.t('settingsBar')}</div>
       <button
         type="button"
-        className="__ru_btn"
+        className="__ru_btn __ru_btnDanger"
         onClick={hideBar}
-        disabled={hideBusy || props.projectRoot === null}
+        disabled={hideBusy || props.projectRoot === null || !props.hideSupported}
       >
         {runtime.t('settingsHideBar')}
       </button>
-      <p className="__ru_popHint" style={{ marginTop: 6 }}>
-        {runtime.t('settingsHideBarHint')}
-      </p>
+      {props.hideSupported ? (
+        <p className="__ru_popHint" style={{ marginTop: 6 }}>
+          {runtime.t('settingsHideBarHint')}
+        </p>
+      ) : (
+        <p className="__ru_error">{runtime.t('settingsHideBarOldHost')}</p>
+      )}
       {activeRuns.length > 0 ? (
         <p className="__ru_popHint">{runtime.t('settingsHideBarRunning')}</p>
       ) : null}
@@ -4075,7 +4100,7 @@ function GlobalSettingsSection(props: GlobalSettingsProps): React.ReactElement {
     const result = await call('/hidden', 'POST', { projectRoot, hidden: false });
     setUnhideBusy(null);
     if (!result.ok) {
-      setError(result.message);
+      setError(`${result.message}${result.hint !== undefined ? `（${result.hint}）` : ''}`);
       return;
     }
     await load();
@@ -4575,6 +4600,12 @@ function FloatingBarHost(props: HostProps): React.ReactElement | null {
     (focusedRoot === null
       ? []
       : state.runs.filter((run) => sameProjectPath(run.projectRoot, focusedRoot)));
+  /**
+   * 旧宿主（还没重启的进程）没有 `hiddenProjects`：用它判断 `POST /hidden`
+   * 这条路在不在。不在就禁用按钮并给出"重启 DSH NEXT"，而不是点了吃 405。
+   */
+  const hideSupported =
+    (state as { hiddenProjects?: unknown }).hiddenProjects !== undefined;
   return (
     <FloatingBar
       buttons={state.buttons}
@@ -4600,6 +4631,7 @@ function FloatingBarHost(props: HostProps): React.ReactElement | null {
         setPanel('edit');
       }}
       onOpenSettings={() => setPanel(panel === 'settings' ? 'none' : 'settings')}
+      hideSupported={hideSupported}
       onHideBar={async () => {
         const root = state.focused?.projectRoot ?? null;
         if (root === null) {

@@ -429,7 +429,8 @@ await (async () => {
       'addPin', 'addHide', 'settingsTitle', 'settingsDensity', 'settingsRuns',
       'settingsWarnings', 'settingsCapability', 'noFocus',
       // 隐藏按钮条（⚙ 关、官方设置页恢复）
-      'settingsBar', 'settingsHideBar', 'settingsHideBarHint', 'settingsHideBarRunning',
+      'settingsBar', 'settingsHideBar', 'settingsHideBarHint', 'settingsHideBarOldHost',
+      'settingsHideBarRunning',
       'settingsHiddenWorkspaces', 'settingsHiddenHint', 'settingsHiddenNone',
       'settingsUnhide', 'settingsUnhiding',
       // 失败原因面板（点"启动失败"看到的是原因，不是设置界面）
@@ -549,6 +550,7 @@ await (async () => {
     onOpenEdit: () => {},
     onOpenSettings: () => {},
     onHideBar: async () => ({ ok: true }),
+    hideSupported: true,
     onOpenError: () => {},
     onOpenOverflow: () => {},
     openPanel: 'none',
@@ -801,6 +803,10 @@ await (async () => {
     const hideBtn = m.buttonsIn(m.tree).find((node) => m.buttonText(node) === x.ZH.settingsHideBar);
     assert.ok(hideBtn, '⚙ 面板里找不到「隐藏按钮条」');
     assert.equal(hideBtn.props.disabled, false, '有项目根目录时不该禁用');
+    assert.ok(
+      String(hideBtn.props.className).includes('__ru_btnDanger'),
+      '隐藏按钮要有红色描边（__ru_btnDanger），不能躲在一排普通文字钮里',
+    );
     await hideBtn.props.onClick();
     assert.equal(hid, 1, '点了要真的调 onHideBar（写盘与重拉都由壳负责）');
 
@@ -812,6 +818,17 @@ await (async () => {
     });
     const flat = running.buttonText({ children: running.tree.children });
     assert.ok(flat.includes(x.ZH.settingsHideBarRunning), '有运行中的条目时要提示隐藏后怎么停');
+
+    // 旧宿主（`/state` 里没有 hiddenProjects）：按钮禁用并说明重启，而不是留一颗点了吃 405 的钮
+    const oldHost = mountInteractions('SettingsPanel', { ...baseBarProps, hideSupported: false });
+    const oldBtn = oldHost
+      .buttonsIn(oldHost.tree)
+      .find((node) => oldHost.buttonText(node) === x.ZH.settingsHideBar);
+    assert.equal(oldBtn.props.disabled, true, '旧宿主上「隐藏」要禁用');
+    assert.ok(
+      oldHost.buttonText({ children: oldHost.tree.children }).includes(x.ZH.settingsHideBarOldHost),
+      '旧宿主上要说明重启 DSH NEXT，而不是让人点了吃 405',
+    );
   });
 
   await check('⚙ 面板只放本工作区的东西：宿主能力 / 版本 / 配置来源 / 数据目录一条都不出现', () => {
