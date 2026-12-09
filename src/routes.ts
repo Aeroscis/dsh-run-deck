@@ -571,5 +571,29 @@ export function createRoutes(host: RouteHost): RunDeckRoute[] {
       const projectRoot = asString(body.projectRoot).trim();
       return manager.setDensity(density, projectRoot.length > 0 ? projectRoot : undefined);
     }),
+
+    // 这个工作区要不要显示按钮条。写 `layout.json` 的项目分组（`hidden: true`）。
+    //
+    // 两个入口走同一条路：⚙ 面板的「隐藏按钮条」传 true，官方设置页的
+    // 「已隐藏的工作区 → 取消隐藏」传 false。没有 projectRoot 一律拒绝——
+    // 隐藏必须落在具体工作区上，不存在"隐藏所有项目"。
+    route(`${API_PREFIX}/hidden`, 'POST', async (body) => {
+      const projectRoot = asString(body.projectRoot).trim();
+      if (projectRoot.length === 0) {
+        return {
+          ok: false,
+          code: ERROR_CODES.badRequest,
+          message: '缺少 projectRoot：隐藏必须落在具体工作区上',
+        } satisfies ApiError;
+      }
+      if (typeof body.hidden !== 'boolean') {
+        return {
+          ok: false,
+          code: ERROR_CODES.badRequest,
+          message: 'hidden 必须是布尔值（true / false）',
+        } satisfies ApiError;
+      }
+      return manager.setHidden(projectRoot, body.hidden);
+    }),
   ];
 }

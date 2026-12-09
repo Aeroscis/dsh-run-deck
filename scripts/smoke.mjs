@@ -32,6 +32,7 @@ const {
   emptyLayoutFile,
   withProjectDensity,
   withProjectButtons,
+  withProjectHidden,
   ownLayoutOf,
   SHARED_LAYOUT_KEY,
 } = await import(new URL('../lib/store.js', import.meta.url));
@@ -296,6 +297,37 @@ await check('共享桶与项目分组是字段级合并（收起 + 新图标能�
   assert.equal(merged.buttons['port']?.icon, 'eye');
   // ownLayoutOf 只返回本项目自己那一份（写路径不能把共享桶复制进来）
   assert.deepEqual(ownLayoutOf(file, 'D:/p/jin').buttons, { port: { icon: 'eye' } });
+});
+
+await check('隐藏按钮条按工作区记：只写这个项目的分组，取消隐藏后不留空壳', () => {
+  let file = emptyLayoutFile();
+  file = withProjectHidden(file, 'D:/p/jin', true);
+  assert.equal(layoutFor(file, 'D:/p/jin').hidden, true);
+  assert.equal(layoutFor(file, 'D:/p/cteno').hidden, undefined, '别的项目不该跟着隐藏');
+  // 隐藏不影响按钮覆盖与密度；改按钮/密度也不能把隐藏抹掉
+  file = withProjectButtons(file, 'D:/p/jin', { web: { pinned: false } });
+  file = withProjectDensity(file, 'D:/p/jin', 'compact');
+  assert.equal(layoutFor(file, 'D:/p/jin').hidden, true, '改按钮/密度不能抹掉隐藏');
+  assert.equal(ownLayoutOf(file, 'D:/p/jin').hidden, true, '写路径要带着隐藏一起写回');
+  // 取消隐藏：只摘字段，按钮覆盖与密度保留
+  file = withProjectHidden(file, 'D:/p/jin', false);
+  assert.equal(layoutFor(file, 'D:/p/jin').hidden, undefined);
+  assert.equal(layoutFor(file, 'D:/p/jin').density, 'compact', '取消隐藏要保留密度');
+  assert.equal(layoutFor(file, 'D:/p/jin').buttons['web']?.pinned, false, '取消隐藏要保留按钮覆盖');
+  // 只有隐藏这一项时，取消隐藏把整格删掉，不留空壳
+  let lone = withProjectHidden(emptyLayoutFile(), 'D:/p/lone', true);
+  assert.deepEqual(Object.keys(lone.projects), ['D:/p/lone']);
+  lone = withProjectHidden(lone, 'D:/p/lone', false);
+  assert.deepEqual(Object.keys(lone.projects), [], '空分组不该留在文件里');
+});
+
+await check('`hidden` 只认具体工作区：`*` 桶里写了也不生效', () => {
+  const file = coerceLayoutFile({ projects: { [SHARED_LAYOUT_KEY]: { hidden: true, buttons: {} } } });
+  assert.equal(layoutFor(file, 'D:/p/anything').hidden, undefined, '共享桶不能隐藏所有项目');
+  assert.deepEqual(withProjectHidden(emptyLayoutFile(), undefined, true), emptyLayoutFile());
+  // 磁盘上读回来的项目分组要认得 hidden
+  const parsed = coerceLayoutFile({ projects: { 'D:/p/x': { hidden: true, buttons: {} } } });
+  assert.equal(layoutFor(parsed, 'D:/p/x').hidden, true);
 });
 
 await check('手改文件把 density 写进 `*` 桶时，提升成全局缺省档（不是静默忽略）', () => {

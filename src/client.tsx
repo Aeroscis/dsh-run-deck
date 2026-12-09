@@ -262,6 +262,16 @@ const ZH: Record<string, string> = {
   settingsGlobalWarnings: '全部告警',
   settingsGlobalDiagnostics: '诊断',
   settingsDataDir: '数据目录',
+  /* 隐藏按钮条（⚙ 关、官方设置页恢复） */
+  settingsBar: '按钮条',
+  settingsHideBar: '在这个工作区隐藏按钮条',
+  settingsHideBarHint: '隐藏后可在 设置 → 运行配置 → 已隐藏的工作区 恢复。',
+  settingsHideBarRunning: '还有条目在跑；隐藏后可用 /run-deck stop 停，或回来取消隐藏。',
+  settingsHiddenWorkspaces: '已隐藏的工作区',
+  settingsHiddenHint: '这些工作区不显示按钮条；任务与命令仍然可用。',
+  settingsHiddenNone: '没有隐藏的工作区',
+  settingsUnhide: '取消隐藏',
+  settingsUnhiding: '处理中…',
   errorTitle: '启动失败的原因',
   errorHint: '这是宿主返回的原话。想连带看清单告警就点「全部告警」。',
   errorOpenSettings: '全部告警（⚙）',
@@ -411,6 +421,16 @@ const EN: Record<string, string> = {
   settingsGlobalWarnings: 'All warnings',
   settingsGlobalDiagnostics: 'Diagnostics',
   settingsDataDir: 'Data directory',
+  /* hiding the bar (off in ⚙, restored from the official settings page) */
+  settingsBar: 'Button bar',
+  settingsHideBar: 'Hide the button bar in this workspace',
+  settingsHideBarHint: 'Restore it under Settings → Run configuration → Hidden workspaces.',
+  settingsHideBarRunning: 'Some entries are still running; use /run-deck stop afterwards, or unhide to stop them.',
+  settingsHiddenWorkspaces: 'Hidden workspaces',
+  settingsHiddenHint: 'These workspaces do not show the bar; their tasks and commands still work.',
+  settingsHiddenNone: 'No hidden workspaces',
+  settingsUnhide: 'Unhide',
+  settingsUnhiding: 'Working…',
   errorTitle: 'Why the start failed',
   errorHint: 'This is the host’s own message. Use “All warnings” to see the manifest warnings too.',
   errorOpenSettings: 'All warnings (⚙)',
@@ -1581,6 +1601,13 @@ interface BarProps {
   /** 打开「编辑」面板（从管理面板每行的「编辑」进来；`entryId` 是被编辑那条的旧 id）。 */
   onOpenEdit(entryId: string): void;
   onOpenSettings(): void;
+  /**
+   * 隐藏这个工作区的按钮条（写 `layout.json` 的 `hidden: true`）。
+   *
+   * **只有 ⚙ 面板里有入口**：条一藏，⚙ 就跟着没了，所以恢复入口在
+   * 官方设置 → 运行配置 → 已隐藏的工作区。
+   */
+  onHideBar(): Promise<ApiResult<unknown>>;
   onOpenError(): void;
   /** 输出悬浮卡当前"钉"在哪条 entry（卡片头部的图钉按钮控制；null = 没钉，悬停才出现）。 */
   pinnedEntry: string | null;
@@ -3841,6 +3868,8 @@ function renderRunRows(runs: RunDeckState['runs'], runtime: Runtime): React.Reac
  */
 function SettingsPanel(props: BarProps): React.ReactElement {
   const { runtime, density, warnings, onClosePanel } = props;
+  const [hideBusy, setHideBusy] = React.useState(false);
+  const [hideError, setHideError] = React.useState<string | null>(null);
 
   /**
    * 记录分两组：还在跑的、已经结束的。
@@ -3851,6 +3880,21 @@ function SettingsPanel(props: BarProps): React.ReactElement {
    */
   const activeRuns = props.runs.filter((run) => run.status !== 'exited');
   const finishedRuns = props.runs.filter((run) => run.status === 'exited');
+
+  /**
+   * 隐藏按钮条：成功后壳里会重新拉一轮 `/state`，`layout.hidden === true`
+   * 会让整条（包括这个面板）消失。失败就留在原地报错——写盘没成功，
+   * 不能让界面先装作成功了。
+   */
+  const hideBar = async (): Promise<void> => {
+    if (hideBusy || props.projectRoot === null) return;
+    setHideBusy(true);
+    const result = await props.onHideBar();
+    setHideBusy(false);
+    if (!result.ok) {
+      setHideError(`${result.message}${result.hint !== undefined ? `（${result.hint}）` : ''}`);
+    }
+  };
 
   /**
    * 选一档密度：走 `onSetDensity`（壳里先改本地再写回 host）。
@@ -3882,6 +3926,24 @@ function SettingsPanel(props: BarProps): React.ReactElement {
           </>
         ) : null}
       </div>
+
+      <div className="__ru_sep" />
+      <div style={{ marginBottom: 6 }}>{runtime.t('settingsBar')}</div>
+      <button
+        type="button"
+        className="__ru_btn"
+        onClick={hideBar}
+        disabled={hideBusy || props.projectRoot === null}
+      >
+        {runtime.t('settingsHideBar')}
+      </button>
+      <p className="__ru_popHint" style={{ marginTop: 6 }}>
+        {runtime.t('settingsHideBarHint')}
+      </p>
+      {activeRuns.length > 0 ? (
+        <p className="__ru_popHint">{runtime.t('settingsHideBarRunning')}</p>
+      ) : null}
+      {hideError !== null ? <p className="__ru_error">{hideError}</p> : null}
 
       <div className="__ru_sep" />
       <div style={{ marginBottom: 6 }}>{runtime.t('settingsDensity')}</div>
@@ -3968,6 +4030,8 @@ function GlobalSettingsSection(props: GlobalSettingsProps): React.ReactElement {
   const [state, setState] = React.useState<RunDeckState | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
+  /** 正在取消隐藏哪个工作区（按项目根目录记）；null = 没在处理。 */
+  const [unhideBusy, setUnhideBusy] = React.useState<string | null>(null);
 
   const load = React.useCallback(async (): Promise<void> => {
     const result = await pullState(null, null);
@@ -4001,6 +4065,22 @@ function GlobalSettingsSection(props: GlobalSettingsProps): React.ReactElement {
     await load();
   };
 
+  /**
+   * 取消隐藏某个工作区：写 `hidden: false`（只摘掉那个字段），然后重拉总览。
+   * 条本身不归这个组件管——那个工作区开着的会话下一轮 `/state` 自己把条带回来。
+   */
+  const unhide = async (projectRoot: string): Promise<void> => {
+    if (unhideBusy !== null) return;
+    setUnhideBusy(projectRoot);
+    const result = await call('/hidden', 'POST', { projectRoot, hidden: false });
+    setUnhideBusy(null);
+    if (!result.ok) {
+      setError(result.message);
+      return;
+    }
+    await load();
+  };
+
   if (state === null) {
     return (
       <div className="__ru_settings">
@@ -4020,6 +4100,8 @@ function GlobalSettingsSection(props: GlobalSettingsProps): React.ReactElement {
 
   return renderGlobalSettingsBody(state, runtime, {
     onChooseDensity: (next) => void chooseDefaultDensity(next),
+    onUnhide: (projectRoot) => void unhide(projectRoot),
+    unhideBusy,
     busy,
     error,
   });
@@ -4037,11 +4119,15 @@ function renderGlobalSettingsBody(
   runtime: Runtime,
   options: {
     onChooseDensity(next: ButtonDensity): void;
+    /** 取消隐藏某个工作区（设置页的恢复入口）。 */
+    onUnhide(projectRoot: string): void;
+    /** 正在取消隐藏哪个工作区；null = 没在处理。 */
+    unhideBusy: string | null;
     busy: boolean;
     error: string | null;
   },
 ): React.ReactElement {
-  const { onChooseDensity, busy, error } = options;
+  const { onChooseDensity, onUnhide, unhideBusy, busy, error } = options;
   const defaultDensity = state.layout.density ?? 'full';
   const densityOptions: Array<{ value: ButtonDensity; label: string }> = [
     { value: 'full', label: runtime.t('densityFull') },
@@ -4050,6 +4136,9 @@ function renderGlobalSettingsBody(
   ];
   const activeRuns = state.runs.filter((run) => run.status !== 'exited');
   const finishedRuns = state.runs.filter((run) => run.status === 'exited');
+  // 降级：宿主还没重启（旧版 `/state` 里没有这个字段）时按"没有隐藏的工作区"处理，
+  // 而不是让整段设置页崩掉。
+  const hiddenProjects = state.hiddenProjects ?? [];
 
   return (
     <div className="__ru_settings">
@@ -4072,6 +4161,38 @@ function renderGlobalSettingsBody(
           </button>
         ))}
       </div>
+
+      <div className="__ru_sep" />
+      <div style={{ marginBottom: 6 }}>{runtime.t('settingsHiddenWorkspaces')}</div>
+      <p className="__ru_popHint" style={{ marginTop: 0 }}>
+        {runtime.t('settingsHiddenHint')}
+      </p>
+      {hiddenProjects.length === 0 ? (
+        <p className="__ru_popHint">{runtime.t('settingsHiddenNone')}</p>
+      ) : (
+        <div className="__ru_runList">
+          {hiddenProjects.map((project) => (
+            <div className="__ru_runRow" key={project.root}>
+              <span className="__ru_runWhere">
+                <span className="__ru_runProj">{project.name}</span>
+                <span className="__ru_runLabel" title={project.root}>
+                  {project.root}
+                </span>
+              </span>
+              <button
+                type="button"
+                className="__ru_btn"
+                onClick={() => onUnhide(project.root)}
+                disabled={unhideBusy !== null}
+              >
+                {unhideBusy === project.root
+                  ? runtime.t('settingsUnhiding')
+                  : runtime.t('settingsUnhide')}
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
 
       <div className="__ru_sep" />
       <div style={{ marginBottom: 6 }}>{runtime.t('settingsGlobalRuns')}</div>
@@ -4282,6 +4403,8 @@ function FloatingBarHost(props: HostProps): React.ReactElement | null {
       focused: result.focused?.projectRoot ?? null,
       reason: result.focused?.reason ?? null,
       buttons: result.buttons.length,
+      // 条被隐藏时也要留痕：否则日志里"渲染了 0 个按钮"和"根本没画"分不清。
+      hidden: result.layout.hidden === true,
     });
     // 结果签名一变就再报一行（不同会话、不同项目、不同原因各留一行）。
     // `emptyBar` 是"条上没有任何可点的东西"——条本身现在**永远会画**（`+`/⚙ 常驻），
@@ -4378,6 +4501,15 @@ function FloatingBarHost(props: HostProps): React.ReactElement | null {
   if (state === null) return null;
 
   /**
+   * 这个工作区被隐藏了：整条（含 `+` / `☰` / `⚙`）不画。
+   *
+   * **轮询不能停**——effect 在 `return` 之前就挂上了，取消隐藏（官方设置页）
+   * 之后下一轮 `/state` 把 `layout.hidden` 变回 false，条自己就回来。
+   * 这里只是不渲染，不影响工具、命令与运行中的进程。
+   */
+  if (state.layout.hidden === true) return null;
+
+  /**
    * 真正发起一次运行（填值面板的「跑」也走这里，值随请求带给 host）。
    * 失败原因必须说出来：早先这里把结果丢掉，"点了没反应"完全无从查起。
    */
@@ -4468,6 +4600,17 @@ function FloatingBarHost(props: HostProps): React.ReactElement | null {
         setPanel('edit');
       }}
       onOpenSettings={() => setPanel(panel === 'settings' ? 'none' : 'settings')}
+      onHideBar={async () => {
+        const root = state.focused?.projectRoot ?? null;
+        if (root === null) {
+          return { ok: false, code: 'NOT_FOUND', message: runtime.t('noFocus') };
+        }
+        const result = await call('/hidden', 'POST', { projectRoot: root, hidden: true });
+        // 写成功就重拉一轮：新的 `layout.hidden === true` 会让整条（含这个面板）消失。
+        // 不在这里 setState 假装隐藏——写盘失败时条必须留在原地报错。
+        if (result.ok) await pull();
+        return result;
+      }}
       onOpenError={() => setPanel(panel === 'error' ? 'none' : 'error')}
       pinnedEntry={pinnedEntry}
       onTogglePin={(entry) => {

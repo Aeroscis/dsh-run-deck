@@ -75,9 +75,10 @@ export function coerceLayout(raw: unknown): LocalLayout {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return { buttons: {} };
   const record = raw as Record<string, unknown>;
   const density = pickDensityText(record['density']);
+  const hidden = record['hidden'] === true;
   const buttonsRaw = record['buttons'];
   if (buttonsRaw === null || typeof buttonsRaw !== 'object' || Array.isArray(buttonsRaw)) {
-    return { buttons: {}, ...(density !== undefined ? { density } : {}) };
+    return { buttons: {}, ...(density !== undefined ? { density } : {}), ...(hidden ? { hidden: true } : {}) };
   }
   const buttons: Record<string, ButtonOverride> = {};
   for (const [key, value] of Object.entries(buttonsRaw as Record<string, unknown>)) {
@@ -91,7 +92,7 @@ export function coerceLayout(raw: unknown): LocalLayout {
       ...(typeof item['icon'] === 'string' ? { icon: item['icon'] } : {}),
     };
   }
-  return { buttons, ...(density !== undefined ? { density } : {}) };
+  return { buttons, ...(density !== undefined ? { density } : {}), ...(hidden ? { hidden: true } : {}) };
 }
 
 /**
@@ -207,7 +208,12 @@ export function layoutFor(file: LayoutFile, root?: string): LocalLayout {
     buttons[entry] = { ...(buttons[entry] ?? {}), ...override };
   }
   const density = own?.density ?? file.defaultDensity;
-  return { buttons, ...(density !== undefined ? { density } : {}) };
+  // `hidden` **不从 `*` 桶继承**：它回答"这个工作区要不要显示条"，不是全局开关。
+  return {
+    buttons,
+    ...(density !== undefined ? { density } : {}),
+    ...(own?.hidden === true ? { hidden: true } : {}),
+  };
 }
 
 /**
@@ -219,7 +225,11 @@ export function layoutFor(file: LayoutFile, root?: string): LocalLayout {
 export function ownLayoutOf(file: LayoutFile, root?: string): LocalLayout {
   const key = layoutKeyOf(root);
   const own = entryOf(file, key);
-  return { buttons: { ...(own?.buttons ?? {}) }, ...(own?.density !== undefined ? { density: own.density } : {}) };
+  return {
+    buttons: { ...(own?.buttons ?? {}) },
+    ...(own?.density !== undefined ? { density: own.density } : {}),
+    ...(own?.hidden === true ? { hidden: true } : {}),
+  };
 }
 
 /** 把密度写进某个项目；没有项目根目录时写全局缺省档。 */
@@ -231,7 +241,12 @@ export function withProjectDensity(
   const key = layoutKeyOf(root);
   if (key === SHARED_LAYOUT_KEY) return { ...file, version: LAYOUT_FILE_VERSION, defaultDensity: density };
   const current = entryOf(file, key);
-  return putProject(file, key, { buttons: { ...(current?.buttons ?? {}) }, density });
+  return putProject(file, key, {
+    buttons: { ...(current?.buttons ?? {}) },
+    density,
+    // 切密度不能顺手把隐藏状态抹掉：它们是同一格里两个独立的偏好。
+    ...(current?.hidden === true ? { hidden: true } : {}),
+  });
 }
 
 /** 把按钮覆盖写进某个项目；没有项目根目录时写 `*` 桶。 */
@@ -245,7 +260,37 @@ export function withProjectButtons(
   const next: LocalLayout = {
     buttons,
     ...(current?.density !== undefined ? { density: current.density } : {}),
+    ...(current?.hidden === true ? { hidden: true } : {}),
   };
+  return putProject(file, key, next);
+}
+
+/**
+ * 设置某个工作区是否隐藏按钮条。
+ *
+ * - `hidden: true` 写进项目分组，保留已有的按钮覆盖与密度；
+ * - `hidden: false` 只摘掉这个字段；摘完这一格空了（没有按钮覆盖、没有密度）
+ *   就连键一起删掉，文件里不留 `"D:/x": { "buttons": {} }` 这种空壳。
+ *
+ * 没有项目根目录时什么也不做：隐藏必须落在具体工作区上，不提供"隐藏所有项目"。
+ */
+export function withProjectHidden(file: LayoutFile, root: string | undefined, hidden: boolean): LayoutFile {
+  const key = layoutKeyOf(root);
+  if (key === SHARED_LAYOUT_KEY) return file;
+  const current = entryOf(file, key);
+  const next: LocalLayout = {
+    buttons: { ...(current?.buttons ?? {}) },
+    ...(current?.density !== undefined ? { density: current.density } : {}),
+    ...(hidden ? { hidden: true } : {}),
+  };
+  if (!hidden && Object.keys(next.buttons).length === 0 && next.density === undefined) {
+    const projects: Record<string, LocalLayout> = {};
+    for (const [name, value] of Object.entries(file.projects)) {
+      if (sameKey(name, key)) continue;
+      projects[name] = value;
+    }
+    return { ...file, version: LAYOUT_FILE_VERSION, projects };
+  }
   return putProject(file, key, next);
 }
 
