@@ -11,7 +11,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import { appendFile, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 
 import { probeSubprocess, renderCommandLine, resolveRunRoute, signalRunTerminal, killRunTerminal, spawnRunTerminal, sweepCommandScripts, tapRunTerminal, transition, type TerminalTap } from './exec.js';
 import { initialHookState, observeLine, type HookOutcome, type HookState } from './hooks.js';
@@ -26,7 +26,7 @@ import {
   MANIFEST_RELATIVE_PATH,
   normalizeRoot,
 } from './projects.js';
-import { messageOf } from './sessions.js';
+import { canOpenPath, messageOf } from './sessions.js';
 import {
   effectiveButtons,
   emptyLayoutFile,
@@ -34,8 +34,10 @@ import {
   layoutFor,
   ownLayoutOf,
   readLayoutFile,
+  SHARED_LAYOUT_KEY,
   withProjectButtons,
   withProjectDensity,
+  withProjectHidden,
   writeLayoutFile,
   type LayoutFile,
 } from './store.js';
@@ -48,6 +50,7 @@ import {
   type ConfigSource,
   type FloatingButtonView,
   type FocusedProject,
+  type HiddenProject,
   type LocalLayout,
   type NewTaskInput,
   type ResolvedEntry,
@@ -440,13 +443,22 @@ export class RunDeckManager {
     const probe = probeSubprocess(this.deps.ctx);
     if (!probe.available) return false;
     await this.refresh();
-    const pending = this.projects.flatMap((project) =>
+    // 隐藏了按钮条的工作区不参与启动自动跑：条都看不见了，就不该在后台悄悄起进程。
+    // 显式的 /run-deck run 与工具调用不受影响——那是"我明确要跑"。
+    const visibleProjects = this.projects.filter((project) => {
+      if (this.getLayout(project.root).hidden !== true) return true;
+      if (project.entries.some((entry) => entry.runOn === 'folderOpen')) {
+        this.deps.log('info', `启动自动跑跳过 ${project.name}：这个工作区已隐藏按钮条`);
+      }
+      return false;
+    });
+    const pending = visibleProjects.flatMap((project) =>
       project.entries
         .filter((candidate) => candidate.runOn === 'folderOpen')
         .map((candidate) => ({ project, entry: candidate })),
     );
     if (pending.length === 0) {
-      this.deps.log('info', '启动自动跑：没有任何条目声明 runOn: "folderOpen"，无事可做');
+      this.deps.log('info', '启动自动跑：没有需要自动跑的条目（没有声明 runOn: "folderOpen"，或所在工作区已隐藏）');
       return true;
     }
     for (const { project, entry } of pending) {
@@ -932,6 +944,29 @@ export class RunDeckManager {
     }
 
     const commandLine = renderCommandLine(runEntry);
+
+    /*
+     * 预检工作目录。
+     *
+     * 这是"点一下什么都没发生"的头号原因：清单里的 `options.cwd` 指向这台机器上
+     * 不存在的目录（典型是 Windows 构建路径在 Linux 上、或还没构建过的 out/ 目录）。
+     * 不预检的话 `spawnTerminal` 仍会给出一个句柄，失败要到 `handle.done` 被拒绝时
+     * 才浮现，记录里只剩 `exit=null`——界面上看起来就是"跑过了、没窗口"。
+     */
+    try {
+      const stats = await stat(runEntry.cwd);
+      if (!stats.isDirectory()) throw new Error('not a directory');
+    } catch {
+      const message = `工作目录不存在：${runEntry.cwd}`;
+      this.recordWarning(message, request.projectRoot);
+      this.deps.log('warn', `${message}（${entry.label}）`);
+      return failure(
+        ERROR_CODES.spawn,
+        message,
+        '清单里的 options.cwd 在这台机器上不存在；先构建它，或把清单里的路径改成正确的目录。',
+      );
+    }
+
     let handle: DshSubprocessTerminalHandle;
     try {
       handle = await spawnRunTerminal(route.route, runEntry, commandLine, request.sessionId, request.env);
@@ -982,6 +1017,20 @@ export class RunDeckManager {
       this.pollOnce(runId);
       if (this.runs.get(runId)?.status !== 'exited') {
         this.settleRun(runId, tap.outcome ?? { exitCode: null, signal: null });
+      }
+      /*
+       * 结算失败（`handle.done` 被 reject）要落到记录上并报出来。
+       *
+       * 只写进输出的话，界面上这条 run 就是一个正常的 `exited · exit null`——
+       * 用户看不到任何原因（实测就是这么"点了没反应"的）。记录上的 `error`
+       * 会被面板与按钮条当成失败展示。
+       */
+      if (tap.failure !== undefined) {
+        const message = `启动失败：${tap.failure}`;
+        const settled = this.runs.get(runId);
+        if (settled !== undefined) settled.error = message;
+        this.recordWarning(`${entry.label}：${message}`, request.projectRoot);
+        this.deps.log('warn', `${message}（${entry.label}，${runId}）`);
       }
     });
     this.deps.log(
@@ -1971,6 +2020,26 @@ export class RunDeckManager {
     }
   }
 
+  /**
+   * 设置某个工作区是否隐藏按钮条。
+   *
+   * 写 `layout.json` 的项目分组（`hidden: true`），与密度、按钮覆盖同一份文件：
+   * 隐藏回答的是"我怎么看这个工作区"，不是"这个项目有什么"。
+   * 没有项目根目录时拒绝——隐藏必须落在具体工作区上，不提供"隐藏所有项目"。
+   */
+  async setHidden(projectRoot: string, hidden: boolean): Promise<ApiResult<{ hidden: boolean }>> {
+    const root = projectRoot.trim();
+    if (root.length === 0) {
+      return failure(ERROR_CODES.badRequest, '缺少 projectRoot：隐藏必须落在具体工作区上');
+    }
+    try {
+      await this.persistLayout(withProjectHidden(this.layoutFile, root, hidden));
+      return { ok: true, hidden };
+    } catch (error) {
+      return failure(ERROR_CODES.fs, '写不了本地覆盖文件', String(error));
+    }
+  }
+
   /** 落盘 + 同步内存（内存里存的是文件原样，不是某个项目的合并结果）。 */
   private async persistLayout(next: LayoutFile): Promise<void> {
     await writeLayoutFile(this.layoutPath, next);
@@ -1988,21 +2057,31 @@ export class RunDeckManager {
     return layoutFor(this.layoutFile, projectRoot);
   }
 
+  /**
+   * 已隐藏按钮条的工作区（设置页的恢复列表）。
+   *
+   * 从 `layout.json` 的项目键算，**不从 `this.projects` 算**：工作区从侧栏移除后
+   * 记录仍在，设置页还能把它取消隐藏；`*` 桶不参与（那里写了 hidden 也忽略）。
+   */
+  hiddenProjects(): HiddenProject[] {
+    return Object.entries(this.layoutFile.projects)
+      .filter(([key, layout]) => key !== SHARED_LAYOUT_KEY && layout.hidden === true)
+      .map(([root]) => ({ root, name: basename(root) }))
+      .sort((left, right) => left.root.localeCompare(right.root));
+  }
+
   /* ─────────────────────────── 状态 ─────────────────────────── */
 
   capabilities(): RunDeckCapabilities {
     const subprocess = probeSubprocess(this.deps.ctx);
-    const controller = this.deps.ctx.get<DshSessionControllerService>('sessionController');
-    const openPath = this.deps.ctx.get<DshOpenPathService>('openPath');
     return {
       subprocess: subprocess.available,
       ...(subprocess.reason !== undefined ? { subprocessReason: subprocess.reason } : {}),
       webServer: this.deps.ctx.get<DshWebServerService>('webServer') !== undefined,
       commands: this.deps.ctx.get<DshCommandsService>('commands') !== undefined,
       settings: this.deps.ctx.get<DshConfigEditorService>('configEditor') !== undefined,
-      canOpenPath:
-        controller?.canOpenWorkspacePath?.() === true ||
-        (openPath?.canOpenPath?.() ?? false),
+      // 打开目录的能力判定只有一处（见 sessions.ts）：0.3.x 看 desktopFiles，旧宿主看旧接口。
+      canOpenPath: canOpenPath(this.deps.ctx),
     };
   }
 
@@ -2036,6 +2115,7 @@ export class RunDeckManager {
       dataDir: this.deps.config().dataDir,
       configSource: this.deps.configSource(),
       projects,
+      hiddenProjects: this.hiddenProjects(),
       runs,
       projectRuns,
       buttons,

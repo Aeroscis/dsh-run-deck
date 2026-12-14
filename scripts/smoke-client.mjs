@@ -428,6 +428,11 @@ await (async () => {
       'addPinned', 'addUnpinned',
       'addPin', 'addHide', 'settingsTitle', 'settingsDensity', 'settingsRuns',
       'settingsWarnings', 'settingsCapability', 'noFocus',
+      // 隐藏按钮条（⚙ 关、官方设置页恢复）
+      'settingsBar', 'settingsHideBar', 'settingsHideBarHint', 'settingsHideBarOldHost',
+      'settingsHideBarRunning',
+      'settingsHiddenWorkspaces', 'settingsHiddenHint', 'settingsHiddenNone',
+      'settingsUnhide', 'settingsUnhiding',
       // 失败原因面板（点"启动失败"看到的是原因，不是设置界面）
       'errorTitle', 'errorHint', 'errorOpenSettings', 'errorClose',
     ]) {
@@ -544,6 +549,8 @@ await (async () => {
     onOpenManage: () => {},
     onOpenEdit: () => {},
     onOpenSettings: () => {},
+    onHideBar: async () => ({ ok: true }),
+    hideSupported: true,
     onOpenError: () => {},
     onOpenOverflow: () => {},
     openPanel: 'none',
@@ -762,6 +769,33 @@ await (async () => {
     assert.equal(flat.includes('跑完了'), false, '面板里不该再有"这些都跑完了"的说明');
   });
 
+  await check('运行失败：⚙ 那行写出原因，条上亮「启动失败」并把原因带上（不是只留 exit=null）', () => {
+    // 真实事故：清单的 cwd 在这台机器上不存在 → PTY 结算失败，记录只剩 exit=null，
+    // 界面上就是"点了一下什么都没发生"。
+    const failed = {
+      runId: 'r-fail',
+      projectRoot: 'D:/p',
+      entryId: 'gallery',
+      label: 'Gallery',
+      status: 'exited',
+      startedAt: 500,
+      exitCode: null,
+      signal: null,
+      error: '工作目录不存在：D:/qjin/build/out-qt6/Release',
+    };
+
+    const panel = mountInteractions('SettingsPanel', { ...baseBarProps, runs: [failed] });
+    const panelText = panel.buttonText({ children: panel.tree.children });
+    assert.ok(panelText.includes('工作目录不存在'), `面板要写出原因：${panelText}`);
+    assert.ok(panelText.includes('out-qt6'), '原因里要带上是哪个目录');
+
+    // 条上：最新一条带 error 的运行会让「启动失败」亮起来——`lastError` 只覆盖"发起即失败"，
+    // PTY 结算失败是事后才知道的，不能只躺在日志里。
+    const bar = mountInteractions('FloatingBar', { ...baseBarProps, runs: [failed], lastError: null });
+    const barText = bar.buttonText({ children: bar.tree.children });
+    assert.ok(barText.includes(x.ZH.runFailed), `条上要有「${x.ZH.runFailed}」：${barText}`);
+  });
+
   await check('projectNameOf：Windows / POSIX 路径与结尾斜杠都取到最后一段', () => {
     assert.equal(x.projectNameOf('D:\\Flora\\ProgramProjects\\cteno'), 'cteno');
     assert.equal(x.projectNameOf('D:/Flora/ProgramProjects/cteno'), 'cteno');
@@ -782,6 +816,46 @@ await (async () => {
     const flat = m.buttonText({ children: m.tree.children });
     assert.ok(flat.includes(x.ZH.settingsNoRuns), '没有进行中的 run 要给出空态文案');
     assert.equal(flat.includes(x.ZH.settingsFinishedRuns), false, '一条记录都没有时不该出现「最近结束」段');
+  });
+
+  await check('⚙ 面板：有「隐藏按钮条」，点击调 onHideBar；运行中时提示怎么停', async () => {
+    let hid = 0;
+    const m = mountInteractions('SettingsPanel', {
+      ...baseBarProps,
+      onHideBar: async () => {
+        hid += 1;
+        return { ok: true };
+      },
+    });
+    const hideBtn = m.buttonsIn(m.tree).find((node) => m.buttonText(node) === x.ZH.settingsHideBar);
+    assert.ok(hideBtn, '⚙ 面板里找不到「隐藏按钮条」');
+    assert.equal(hideBtn.props.disabled, false, '有项目根目录时不该禁用');
+    assert.ok(
+      String(hideBtn.props.className).includes('__ru_btnDanger'),
+      '隐藏按钮要有红色描边（__ru_btnDanger），不能躲在一排普通文字钮里',
+    );
+    await hideBtn.props.onClick();
+    assert.equal(hid, 1, '点了要真的调 onHideBar（写盘与重拉都由壳负责）');
+
+    const running = mountInteractions('SettingsPanel', {
+      ...baseBarProps,
+      runs: [
+        { runId: 'r1', projectRoot: 'D:/p', entryId: 'a', label: 'a', status: 'running', startedAt: 1 },
+      ],
+    });
+    const flat = running.buttonText({ children: running.tree.children });
+    assert.ok(flat.includes(x.ZH.settingsHideBarRunning), '有运行中的条目时要提示隐藏后怎么停');
+
+    // 旧宿主（`/state` 里没有 hiddenProjects）：按钮禁用并说明重启，而不是留一颗点了吃 405 的钮
+    const oldHost = mountInteractions('SettingsPanel', { ...baseBarProps, hideSupported: false });
+    const oldBtn = oldHost
+      .buttonsIn(oldHost.tree)
+      .find((node) => oldHost.buttonText(node) === x.ZH.settingsHideBar);
+    assert.equal(oldBtn.props.disabled, true, '旧宿主上「隐藏」要禁用');
+    assert.ok(
+      oldHost.buttonText({ children: oldHost.tree.children }).includes(x.ZH.settingsHideBarOldHost),
+      '旧宿主上要说明重启 DSH NEXT，而不是让人点了吃 405',
+    );
   });
 
   await check('⚙ 面板只放本工作区的东西：宿主能力 / 版本 / 配置来源 / 数据目录一条都不出现', () => {
@@ -812,6 +886,8 @@ await (async () => {
         { root: 'D:/a', name: 'a', entries: [{ id: 'x' }], warnings: [] },
         { root: 'D:/b', name: 'b', entries: [], warnings: [] },
       ],
+      // 已隐藏按钮条的工作区：设置页只列这一种，作为恢复入口
+      hiddenProjects: [{ root: 'D:/hidden', name: 'hidden' }],
       // 跨工作区：两条来自不同项目
       runs: [
         { runId: 'r1', projectRoot: 'D:/a', entryId: 'x', label: '甲的运行', status: 'running', startedAt: 2 },
@@ -828,8 +904,11 @@ await (async () => {
       now: 1,
     };
     const chosen = [];
+    const unhidden = [];
     const tree = x.renderGlobalSettingsBody(state, { t: zh }, {
       onChooseDensity: (next) => chosen.push(next),
+      onUnhide: (root) => unhidden.push(root),
+      unhideBusy: null,
       busy: false,
       error: null,
     });
@@ -853,8 +932,9 @@ await (async () => {
     }
     assert.ok(flat.includes(x.ZH.settingsDefaultDensity), '要有「默认按钮密度」这一段');
 
-    // 工作区列表**不要**：只读、不能点，侧边栏本来就列着工作区，
+    // 普通工作区列表**不要**：只读、不能点，侧边栏本来就列着工作区，
     // 跨工作区的运行记录也已经带着项目胶囊（用户问"这是做啥的"，结论是没必要）。
+    // 例外只有「已隐藏的工作区」：它是恢复入口，可点、必须能找回来。
     for (const key of ['settingsGlobalProjects', 'settingsGlobalNoProjects', 'settingsGlobalNoEntries']) {
       assert.equal(Object.keys(x.ZH).includes(key), false, `ZH 不该再有 ${key}`);
       assert.equal(Object.keys(x.EN).includes(key), false, `EN 不该再有 ${key}`);
@@ -863,7 +943,20 @@ await (async () => {
     assert.equal(
       flat.includes('D:/b'),
       false,
-      '没有运行记录的工作区不该被列出来——它的路径只可能来自那份没用的工作区清单',
+      '没有运行记录、也没有被隐藏的工作区不该被列出来',
+    );
+    // 已隐藏的工作区：设置页唯一的列表，且是可操作的恢复入口
+    assert.ok(flat.includes(x.ZH.settingsHiddenWorkspaces), '要有「已隐藏的工作区」这一段');
+    assert.ok(flat.includes('D:/hidden'), '已隐藏的工作区路径要列出来');
+    // 空列表给空态，不是一段空白
+    const emptyTree = x.renderGlobalSettingsBody(
+      { ...state, hiddenProjects: [] },
+      { t: zh },
+      { onChooseDensity: () => {}, onUnhide: () => {}, unhideBusy: null, busy: false, error: null },
+    );
+    assert.ok(
+      toText(emptyTree).includes(x.ZH.settingsHiddenNone),
+      '没有隐藏工作区时要给空态文案',
     );
 
     // 全部运行：跨工作区两条都在，且带项目胶囊
@@ -894,6 +987,16 @@ await (async () => {
     assert.ok(iconOption, '没找到「仅图标」那颗密度钮');
     iconOption.props.onClick();
     assert.deepEqual(chosen, ['icon'], '点密度钮要带着那一档回调');
+
+    // 已隐藏工作区那行：点「取消隐藏」把项目根目录传给恢复逻辑
+    const unhideButton = buttons.find(
+      (node) =>
+        node.children?.some?.((child) => child === x.ZH.settingsUnhide) ||
+        String(node.children).includes(x.ZH.settingsUnhide),
+    );
+    assert.ok(unhideButton, '已隐藏工作区那一行要有「取消隐藏」按钮');
+    unhideButton.props.onClick();
+    assert.deepEqual(unhidden, ['D:/hidden'], '点「取消隐藏」要带着项目根目录回调');
   });
 
   await check('官方设置页那一条：还没拿到数据时给「读取中」，不抛错', () => {

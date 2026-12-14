@@ -316,12 +316,23 @@ check('插槽 scope 变了 → 差异行同时给出前后值', () => {
   assert.match(changes[0], /scope=root/)
 })
 
-check('新增一个包 → 差异行标为新增', () => {
+check('新增一个包 → 差异行标为新增，并写出新增的是哪个包', () => {
   const after = structuredClone(BEFORE)
   after.packages['@deepseek-ai/dsh-new'] = { present: true, version: '0.2.2-rc.1', entry: true }
   const { changes } = diffSurface(BEFORE, after)
   assert.equal(changes.length, 1)
   assert.match(changes[0], /新增/)
+  // 回归：这里曾经写成 `describe(after[key])`（拿整份记录的顶层去查服务名），
+  // 于是每条「新增」都只剩一个「无」，人看不出到底新增了什么。
+  assert.match(changes[0], /v0\.2\.2-rc\.1/, '新增行要带上新记录的内容')
+})
+
+check('新增一个服务 → 差异行写出提供方与方法缺口', () => {
+  const after = structuredClone(BEFORE)
+  after.hostServices.desktopFiles = { provided: true, provider: 'dsh-api-workspace-files', missingMembers: [] }
+  const { changes } = diffSurface(BEFORE, after)
+  assert.equal(changes.length, 1)
+  assert.match(changes[0], /新增 由 dsh-api-workspace-files 提供/)
 })
 
 check('只有包版本号变了 → 不算接口差异，单独记在 versionOnly', () => {

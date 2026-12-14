@@ -269,6 +269,19 @@ export interface TaskDetection {
   warnings: string[];
 }
 
+/**
+ * 一个被隐藏了按钮条的工作区。
+ *
+ * 记录在 `layout.json` 的项目分组里（`hidden: true`），不是 run.json：
+ * 隐藏是「我怎么看它」，而且没有 run.json 的空目录同样要能隐藏。
+ */
+export interface HiddenProject {
+  /** 项目根目录（`/` 形式）。 */
+  root: string;
+  /** 目录名，作展示用（与 `RunProject.name` 同一个口径）。 */
+  name: string;
+}
+
 /** 一个项目根目录（.dsh/run-deck/run.json 所在处）及其清单。 */
 export interface RunProject {
   /** 项目根目录绝对路径（= workspaceFolder）。 */
@@ -395,6 +408,13 @@ export interface RunDeckState {
   /** 全部项目根目录的清单（`+` 面板按需展开某个项目时用）。 */
   projects: RunProject[];
   /**
+   * 已隐藏按钮条的工作区（官方设置页的「已隐藏的工作区」恢复列表用）。
+   *
+   * 从 `layout.json` 的项目键算，**不从 `projects` 算**：工作区从侧栏移除后
+   * 记录仍在，设置页还能把它取消隐藏。
+   */
+  hiddenProjects: HiddenProject[];
+  /**
    * 全部 run 记录（跨项目）。
    *
    * **⚙ 面板不直接用这个**：那是工作区级面板，只该显示 `projectRuns`。
@@ -438,6 +458,14 @@ export interface LocalLayout {
   buttons: Record<string, ButtonOverride>;
   /** 该项目偏好的密度（缺省 `full`；宽度不够时客户端仍会自动再降一档）。 */
   density?: ButtonDensity;
+  /**
+   * 这个工作区不显示按钮条；缺省 = 显示。
+   *
+   * 只认具体项目的分组；`*` 桶里写了也忽略（不提供"隐藏所有项目"）。
+   * 隐藏同时让启动自动跑（`runOn: folderOpen`）跳过这个项目——
+   * 隐式动作不该发生在看不见的地方；显式的命令与工具照常可用。
+   */
+  hidden?: boolean;
 }
 
 /** 单个浮动按钮的个人覆盖。 */

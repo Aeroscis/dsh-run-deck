@@ -32,18 +32,28 @@
         "implementedBy": [
           "dsh-subprocess-local"
         ]
+      },
+      {
+        "name": "desktopFiles",
+        "members": [
+          "canOpen",
+          "open"
+        ],
+        "why": "src/sessions.ts 在宿主文件管理器里打开项目根目录（0.2.3-alpha.3 起；更早的宿主退回 sessionController.openWorkspacePath / openPath，代码里三条都留着）"
       }
     ],
     "packages": [
       "dsh-tools",
       "dsh-host-webserver",
-      "dsh-subprocess"
+      "dsh-subprocess",
+      "dsh-api-workspace-files"
     ],
     "providerPackages": [
       "dsh-host-webserver",
       "dsh-commands",
       "dsh-tools",
-      "dsh-subprocess-local"
+      "dsh-subprocess-local",
+      "dsh-api-workspace-files"
     ]
   },
   "client": {

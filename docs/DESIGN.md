@@ -83,7 +83,8 @@ beginsPattern 门控 → endsPattern 匹配到即 ready（记下 URL）→ `serv
 ### `serverReadyAction: openExternally` 由界面打开
 
 实测宿主侧没有可用入口：桌面版没有 `ctx.openPath`，`sessionController.openWorkspacePath`
-只接受工作区内路径。所以 host 只把地址记进 `RunRecord.ready.url`，**client half 轮询到就
+只接受工作区内路径；0.2.3-alpha.3 起换成的 `ctx.desktopFiles.open()` 也要的是**经宿主文件
+系统核对的路径**，`http://…` 同样不是它的东西。所以 host 只把地址记进 `RunRecord.ready.url`，**client half 轮询到就
 打开一次**：`window.open(url, '_blank', 'noopener,noreferrer')`——桌面壳的
 `setWindowOpenHandler` 会接住（实测 `shell.openExternal`），也就是系统默认浏览器。
 去重键存在浏览器本地（`dsh-run-deck.openedUrls.v1`），否则每次刷新都会再弹一次。
@@ -174,6 +175,7 @@ beginsPattern 门控 → endsPattern 匹配到即 ready（记下 URL）→ `serv
 | --- | --- | --- | --- |
 | 按钮密度（完整 / 紧凑 / 仅图标） | `layout.json` 里**该项目那一格**（宿主持有） | ⚙ 面板点钮 → `POST /density`（带 `projectRoot`） | 它是"这个项目的按钮排得下排不下"，宿主本来就持有布局 |
 | 默认按钮密度（没单独选过的工作区用哪一档） | `layout.json` 顶层 `defaultDensity` | **官方设置 → 运行配置** → `POST /density`（不带 `projectRoot`） | 它是全局缺省，不属于任何工作区 |
+| 是否显示按钮条 | `layout.json` 里**该项目那一格**的 `hidden` | ⚙「隐藏按钮条」→ `POST /hidden`（`hidden: true`）；设置页「取消隐藏」→ 同一条路由传 `false` | 隐藏是"我怎么看这个工作区"；空目录没有 run.json，但空条同样要能隐藏 |
 | 输出卡字号（9–18px） | 浏览器本地 `dsh-run-deck.outputFont.v1` | 界面直接改，不发请求 | 纯界面偏好，宿主侧没有这个字段；为它加路由要重启 DSH |
 
 #### 两个界面，两种作用域，不能混
@@ -181,10 +183,12 @@ beginsPattern 门控 → endsPattern 匹配到即 ready（记下 URL）→ `serv
 | 界面 | 作用域 | 放什么 |
 | --- | --- | --- |
 | 输入框上方那条 + `+` / `☰` / `⚙` | **当前工作区** | 这个项目的按钮、这个项目的 run 记录与告警、这个项目的密度 |
-| 官方设置 → 运行配置（`settings.section`） | **全局 / 插件级** | 默认密度、跨工作区的 run 记录与告警、诊断（数据目录、配置来源、宿主能力、版本） |
+| 官方设置 → 运行配置（`settings.section`） | **全局 / 插件级** | 默认密度、已隐藏的工作区（恢复入口）、跨工作区的 run 记录与告警、诊断（数据目录、配置来源、宿主能力、版本） |
 
-全局页**不列工作区清单**：只读、点不动，而跨工作区的运行记录已经带着项目胶囊，
+全局页**不列普通工作区清单**：只读、点不动，而跨工作区的运行记录已经带着项目胶囊，
 "这个工作区里有什么"由 ⚙ 回答，侧边栏本来就列着工作区。一列再列只是占位。
+唯一例外是**「已隐藏的工作区」**：它是恢复入口，每一行都可点「取消隐藏」；
+而且隐藏记录来自 `layout.json` 的项目键，工作区从侧栏移除后仍能找回来。
 
 早先只有 `⚙` 一个面板，却同时塞进了三种作用域（工作区 / 全部工作区 / 插件级），
 于是"某个开关管到哪一层"没人说得清。现在按作用域拆开，并且**切分放在宿主**：
@@ -193,6 +197,25 @@ beginsPattern 门控 → endsPattern 匹配到即 ready（记下 URL）→ `serv
 
 告警因此要带归属：`manager.recordWarning(message, projectRoot?)`，插件级故障
 （数据目录写不进去、读工作区列表失败）不带项目，永远不进工作区面板。
+
+#### 隐藏按钮条为什么存 layout.json，而不是 run.json
+
+隐藏是"这个工作区要不要显示条"，不是"这个项目有什么"，与密度、按钮顺序同类：
+
+- **空目录也要能隐藏**：条在没有 run.json 的目录里照样出现；为了隐藏而创建一个空清单，
+  语义会从"我没有启动项"变成"我有一个空清单"。
+- **恢复列表要能列全**：`layout.json` 的键就是项目根目录，工作区从侧栏移除后记录仍在；
+  写在 run.json 里的话，项目不在 `state.projects` 里就列不出来，只能手改文件救回来。
+- **run.json 的承诺是字段照抄 VS Code tasks.json**，而且它可能进 git——一个人隐藏，
+  同事克隆下来的条也没了，这不是"我的看法"该有的效果。
+
+`projects[<根目录>].hidden: true` 只认具体项目分组，`*` 桶里写了也忽略（不提供"隐藏所有项目"）。
+取消隐藏只摘这个字段；格子空了（没有按钮覆盖、没有密度）连键一起删。
+
+隐藏除了不画条，还**跳过 `runOn: "folderOpen"` 启动自动跑**：隐式动作不该发生在看不见的地方。
+显式的 `/run-deck run` / `stop` 与 run-deck 工具不受影响——那是"我明确要跑"；
+已经在跑的进程也不会被隐藏动作停掉。客户端只是不渲染，2.5 秒一轮的轮询照常，
+所以在设置页取消隐藏后，那个工作区开着的会话下一轮自己就把条带回来。
 
 #### 布局必须按项目分，不能平铺成一份
 

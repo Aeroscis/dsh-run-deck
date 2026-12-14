@@ -390,6 +390,14 @@ export interface TerminalTap {
   readonly outcome: DshSubprocessOutcome | undefined;
   /** 结算的 promise（失败也 resolve，绝不抛给轮询）。 */
   readonly settled: Promise<DshSubprocessOutcome>;
+  /**
+   * 结算失败的原因（`handle.done` 被 reject 时才有）。
+   *
+   * 为什么单独拿出来：`done` 拒绝时 `outcome` 只能给 `exitCode: null`，
+   * 光看记录像"进程跑过又正常结束"。典型场景是工作目录不存在——
+   * PTY 起不来，错误只在 done 的拒绝值里（`spawn … ENOENT`）。
+   */
+  readonly failure: string | undefined;
 }
 
 export function tapRunTerminal(
@@ -435,6 +443,8 @@ export function tapRunTerminal(
     consume(typeof chunk === 'string' ? chunk : String(chunk));
   });
 
+  /** `done` 被 reject 时的那句原因（结算成功恒为 undefined）。 */
+  let failure: string | undefined;
   const settled = handle.done.then(
     (result) => {
       finished = true;
@@ -449,6 +459,7 @@ export function tapRunTerminal(
     (error: unknown) => {
       finished = true;
       outcome = { exitCode: null, signal: null };
+      failure = error instanceof Error ? error.message : String(error);
       push(`(终端结算失败：${String(error)})`);
       return outcome;
     },
@@ -470,6 +481,9 @@ export function tapRunTerminal(
     },
     get outcome() {
       return outcome;
+    },
+    get failure() {
+      return failure;
     },
     settled,
   };

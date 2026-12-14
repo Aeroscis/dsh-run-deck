@@ -239,9 +239,29 @@ interface DshSubprocessService {
   spawnTerminal(spec: DshSubprocessTerminalSpawnSpec): Promise<DshSubprocessTerminalHandle>;
 }
 
+/**
+ * `ctx.desktopFiles` — 宿主桌面文件操作（`@deepseek-ai/dsh-api-workspace-files`，
+ * DSH 0.2.3-alpha.3 起提供）。它先经宿主文件系统核对路径，桌面不可用或路径没有
+ * 宿主映射时抛错。更早的宿主没有这个服务，退回 `sessionController` / `openPath`。
+ */
+interface DshDesktopFilesService {
+  /** 这份部署能不能把宿主路径交给桌面。 */
+  canOpen(): boolean;
+  /**
+   * 打开（或 `action: 'reveal'` 定位）一个宿主路径。
+   * 第二个参数是**必需**的 AbortSignal：实现第一行就 `signal.throwIfAborted()`。
+   */
+  open(
+    request: { path: string; action?: 'reveal'; application?: string },
+    signal: AbortSignal,
+  ): Promise<{ opened: true }>;
+}
+
 /** `ctx.sessionController` — 宿主桌面能否打开/定位路径，以及**会话目录**。 */
 interface DshSessionControllerService {
+  /** @deprecated DSH 0.2.3-alpha.3 起由 `ctx.desktopFiles.canOpen()` 接管；这里只留给旧宿主。 */
   canOpenWorkspacePath?(): boolean;
+  /** @deprecated DSH 0.2.3-alpha.3 起由 `ctx.desktopFiles.open()` 接管；这里只留给旧宿主。 */
   openWorkspacePath?(
     request: { path: string; action?: 'reveal' },
     signal?: AbortSignal,
