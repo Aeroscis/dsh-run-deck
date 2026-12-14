@@ -83,7 +83,8 @@ beginsPattern 门控 → endsPattern 匹配到即 ready（记下 URL）→ `serv
 ### `serverReadyAction: openExternally` 由界面打开
 
 实测宿主侧没有可用入口：桌面版没有 `ctx.openPath`，`sessionController.openWorkspacePath`
-只接受工作区内路径。所以 host 只把地址记进 `RunRecord.ready.url`，**client half 轮询到就
+只接受工作区内路径；0.2.3-alpha.3 起换成的 `ctx.desktopFiles.open()` 也要的是**经宿主文件
+系统核对的路径**，`http://…` 同样不是它的东西。所以 host 只把地址记进 `RunRecord.ready.url`，**client half 轮询到就
 打开一次**：`window.open(url, '_blank', 'noopener,noreferrer')`——桌面壳的
 `setWindowOpenHandler` 会接住（实测 `shell.openExternal`），也就是系统默认浏览器。
 去重键存在浏览器本地（`dsh-run-deck.openedUrls.v1`），否则每次刷新都会再弹一次。

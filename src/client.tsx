@@ -695,7 +695,10 @@ const CSS = [
   // 早先这里挂的是 `.__ru_runTail`（每条输出整段 pre）——面板被几屏控制台糊住，
   // 反而看不出谁在跑。输出归按钮悬停卡，这里只做索引。
   '.__ru_runList{display:flex;flex-direction:column;gap:2px;margin-bottom:8px}',
-  '.__ru_runRow{display:flex;align-items:baseline;gap:8px;min-width:0;font-size:12px;line-height:18px}',
+  // 失败的那一行要能换行：错误整句是第二行（flex-basis:100%），不做成 tooltip——
+  // 用户点完什么都没发生的时候，不该还要去悬停才看得到原因。
+  '.__ru_runRow{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px;min-width:0;font-size:12px;line-height:18px}',
+  '.__ru_runError{flex-basis:100%;color:var(--dsw-alias-state-error-primary);font-size:11px;line-height:16px;white-space:pre-wrap;word-break:break-word;user-select:text}',
   '.__ru_runWhere{flex:1;min-width:0;display:flex;align-items:baseline;gap:6px;overflow:hidden}',
   '.__ru_runProj{flex:none;color:var(--dsw-alias-label-tertiary);font-size:11px;padding:0 5px;border-radius:6px;border:1px solid var(--dsw-alias-border-l2);white-space:nowrap}',
   '.__ru_runLabel{min-width:0;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
@@ -1691,6 +1694,25 @@ function FloatingBar(props: BarProps): React.ReactElement | null {
     pinnedEntry, onTogglePin,
   } = props;
 
+  /**
+   * 条上要报错的那句话：`lastError`（发起时就失败：预检、宿主拒绝）优先；
+   * 否则看当前工作区**最新一条**已结束且有 `error` 的运行——PTY 结算失败
+   * （工作目录不存在、shell 起不来）只有事后才知道，只写日志用户就"点了没反应"。
+   * 再跑一条新的，这条自然让位。
+   */
+  const newestRunError = runs.reduce<RunDeckState['runs'][number] | undefined>(
+    (newest, run) =>
+      run.error === undefined
+        ? newest
+        : newest === undefined || run.startedAt > newest.startedAt
+          ? run
+          : newest,
+    undefined,
+  );
+  const errorText =
+    props.lastError ??
+    (newestRunError === undefined ? null : `${newestRunError.label}：${newestRunError.error}`);
+
   /* ── 输出悬浮卡：悬停显示 / 拿开就消失 / 📌 钉住常驻 ── */
   const [hoverEntry, setHoverEntry] = React.useState<string | null>(null);
   /** 预览卡左缘缓存（px，相对 `__ru_host`）；鼠标进按钮那一刻量一次。 */
@@ -1881,11 +1903,11 @@ function FloatingBar(props: BarProps): React.ReactElement | null {
           <SettingsPanel {...props} />
         </div>
       ) : null}
-      {openPanel === 'error' && props.lastError !== null ? (
+      {openPanel === 'error' && errorText !== null ? (
         <div className="__ru_pop">
           <ErrorPanel
             runtime={runtime}
-            message={props.lastError}
+            message={errorText}
             onOpenSettings={onOpenSettings}
             onClosePanel={onClosePanel}
           />
@@ -2035,13 +2057,13 @@ function FloatingBar(props: BarProps): React.ReactElement | null {
             早先这里直接 `onOpenSettings`，于是"点了启动失败几个字，弹出来的是设置界面"，
             而真正的原因只藏在 tooltip 里（还得悬停才看得到）。
           */}
-          {props.lastError !== null ? (
+          {errorText !== null ? (
             <button
               type="button"
               className={openPanel === 'error' ? '__ru_btn __ru_errorBtn __ru_fixed' : '__ru_btn __ru_errorBtn'}
               onClick={props.onOpenError}
-              title={props.lastError}
-              aria-label={`${runtime.t('runFailed')}：${props.lastError}`}
+              title={errorText}
+              aria-label={`${runtime.t('runFailed')}：${errorText}`}
             >
               <span className="__ru_btnIcon" aria-hidden="true">⚠</span>
               <span className="__ru_btnLabel">{runtime.t('runFailed')}</span>
@@ -3873,6 +3895,7 @@ function renderRunRows(runs: RunDeckState['runs'], runtime: Runtime): React.Reac
             {/* onReady 接力：点一个按钮却跑起来两条，界面必须说出来（manifest 里写的） */}
             {run.chainedTo !== undefined ? ` · → ${run.chainedTo}（onReady）` : ''}
           </span>
+          {run.error !== undefined ? <span className="__ru_runError">❌ {run.error}</span> : null}
         </div>
       ))}
     </div>

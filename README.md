@@ -43,7 +43,8 @@ dsh plugin --profile <profile> add D:/path/to/dsh-run-deck
 
 ### 支持的 DSH 版本
 
-`engines.dsh` 与 `peerDependencies` 里的 `@deepseek-ai/dsh` 都是 `^0.2.1-0 || ^0.2.2-0`。
+`engines.dsh` 与 `peerDependencies` 里的 `@deepseek-ai/dsh` 都是 `^0.2.1-0 || ^0.2.2-0 || ^0.3.0-0`：
+0.2.x 与 0.3.x（含 0.3.0 的预发布）都在范围内，0.4 起会被宿主拒载。
 插件市场判定读的就是这个范围。插件自己的版本号与 DSH 版本无关。
 
 插件用到的宿主能力缺失时逐项降级，**任何一种缺失都不会让插件加载失败**：

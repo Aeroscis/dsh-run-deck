@@ -961,6 +961,11 @@ function fakeRuntime(options = {}) {
     },
   };
   const outcome = Promise.withResolvers();
+  // `doneError`：模拟真实现里 `handle.done` 被拒绝（PTY 根本起不来，例如 shell 缺失）。
+  // 用定时器而不是同步 reject，避免在调用方挂上处理之前就成了 unhandled rejection。
+  if (options.doneError !== undefined) {
+    setTimeout(() => outcome.reject(new Error(options.doneError)), 10);
+  }
   const handle = {
     pid: options.pid ?? 4242,
     output,
@@ -4481,6 +4486,46 @@ await check('/api/run 收 inputValues 并透传（startRun 的缺值拒绝原样
   assert.equal(run.entryId, 'need');
 });
 
+await check('cwd 不存在：起跑当场失败并给可读原因，不留一条"假 exited"记录', async () => {
+  // 真实事故（qjin 的 Gallery）：清单写的是 Windows 构建目录，Linux 上不存在。
+  // spawnTerminal 仍会给句柄，失败要到 handle.done 被拒绝才浮现，记录里只剩 exit=null
+  // ——界面上就是"点了一下什么都没发生"。
+  const missingCwd = join(tmpdir(), 'run-deck-missing-cwd-xyz');
+  const { manager, root } = await makeManager({
+    version: '2.0.0',
+    tasks: [{ label: 'bad', id: 'bad', command: 'echo', options: { cwd: missingCwd } }],
+  });
+  const result = await manager.startRun({ projectRoot: root, entryId: 'bad' });
+  assert.equal(result.ok, false, '应当直接拒绝，而不是留一条跑过的记录');
+  assert.match(result.message, /工作目录不存在/);
+  assert.match(result.message, /run-deck-missing-cwd-xyz/, '原因里要带上是哪个目录');
+  assert.ok((result.hint ?? '').includes('options.cwd'), '还要告诉人改哪里');
+  assert.equal(manager.listRuns().length, 0);
+  assert.equal(
+    manager.getWarnings().some((warning) => warning.includes('工作目录不存在')),
+    true,
+    '⚙ 面板的告警里也要有，不能只写日志',
+  );
+});
+
+await check('PTY 结算失败（handle.done 拒绝）：记录上带 error，而不是只留 exit=null', async () => {
+  const { manager, root } = await makeManager(
+    { version: '2.0.0', tasks: [{ label: 'boom', id: 'boom', command: 'echo' }] },
+    { doneError: 'spawn /usr/bin/bash ENOENT' },
+  );
+  const started = await manager.startRun({ projectRoot: root, entryId: 'boom' });
+  assert.equal(started.ok, true, 'PTY 给了句柄就算起了，失败是事后结算');
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  const run = manager.getRun(started.runId);
+  assert.equal(run.status, 'exited');
+  assert.match(run.error ?? '', /启动失败：spawn \/usr\/bin\/bash ENOENT/);
+  assert.equal(
+    manager.getWarnings().some((warning) => warning.includes('启动失败')),
+    true,
+    '失败原因也要进告警',
+  );
+});
+
 await check('run-deck 工具的 schema 用 dsh-tools 的 defineTool 原样编译（写错当场炸，不能等宿主加载时崩）', async () => {
   // 2026-11-12 真实事故：input_values 是 object 但没写 additionalProperties，
   // dsh-tools 的作者校验直接 fatal load failure，插件服务进程退出。
@@ -4514,7 +4559,121 @@ await check('run-deck 工具的 schema 用 dsh-tools 的 defineTool 原样编译
   assert.equal(reached.ok, true, '合法参数（含 input_values）应通过校验到达 execute');
 });
 
+/* ── 打开目录：三代宿主接口的取舍（desktopFiles → sessionController → openPath） ── */
+
+const { canOpenPath, openPathInFileManager } = await import(new URL('../lib/sessions.js', import.meta.url));
+
+function openerCtx({ files, controller, openPath } = {}) {
+  return {
+    get: (name) => {
+      if (name === 'desktopFiles') return files;
+      if (name === 'sessionController') return controller;
+      if (name === 'openPath') return openPath;
+      return undefined;
+    },
+  };
+}
+
+await check('canOpenPath：desktopFiles 优先，缺方法当旧宿主', () => {
+  assert.equal(canOpenPath(openerCtx()), false, '一个服务都没有 → false');
+  assert.equal(
+    canOpenPath(openerCtx({ files: { canOpen: () => true, open: async () => ({ opened: true }) } })),
+    true,
+  );
+  assert.equal(
+    canOpenPath(openerCtx({
+      files: { canOpen: () => false, open: async () => ({ opened: true }) },
+      controller: { canOpenWorkspacePath: () => true },
+    })),
+    false,
+    'desktopFiles 在时不再问旧接口',
+  );
+  assert.equal(canOpenPath(openerCtx({ controller: { canOpenWorkspacePath: () => true } })), true, '0.2.x 宿主仍可');
+  assert.equal(canOpenPath(openerCtx({ openPath: { canOpenPath: () => true } })), true, '更早的宿主仍可');
+  assert.equal(
+    canOpenPath(openerCtx({ files: { canOpen: () => true } })),
+    false,
+    '缺 open() 的半套服务当旧宿主处理，此时没有任何旧接口 → false',
+  );
+  assert.equal(
+    canOpenPath({
+      get: (name) => (name === 'desktopFiles'
+        ? { canOpen() { throw new Error('boom') }, open: async () => ({ opened: true }) }
+        : undefined),
+    }),
+    false,
+    'desktopFiles 抛错就是打不开，不猜旧接口',
+  );
+});
+
+await check('openPathInFileManager：desktopFiles.open({ path }, signal)', async () => {
+  const calls = [];
+  const ctx = openerCtx({
+    files: {
+      canOpen: () => true,
+      async open(request, signal) {
+        calls.push({ request, signal });
+        return { opened: true };
+      },
+    },
+  });
+  assert.deepEqual(await openPathInFileManager(ctx, 'D:/proj'), { opened: true });
+  assert.deepEqual(calls[0].request, { path: 'D:/proj' });
+  assert.equal(
+    typeof calls[0].signal?.throwIfAborted,
+    'function',
+    '真实现第一行就 signal.throwIfAborted()；少传 signal 会抛',
+  );
+});
+
+await check('openPathInFileManager：desktopFiles 抛错 → 降级成原因', async () => {
+  const ctx = openerCtx({
+    files: {
+      canOpen: () => true,
+      async open() {
+        throw new Error('Path has no verified Host path')
+      },
+    },
+  });
+  assert.deepEqual(await openPathInFileManager(ctx, 'D:/proj'), {
+    opened: false,
+    reason: 'Path has no verified Host path',
+  });
+});
+
+await check('openPathInFileManager：0.2.x 宿主走 sessionController.openWorkspacePath', async () => {
+  const calls = [];
+  const ctx = openerCtx({
+    controller: {
+      async openWorkspacePath(request, signal) {
+        calls.push({ request, signal });
+        return { opened: true };
+      },
+    },
+  });
+  assert.deepEqual(await openPathInFileManager(ctx, 'D:/proj'), { opened: true });
+  assert.deepEqual(calls[0].request, { path: 'D:/proj' });
+  assert.equal(typeof calls[0].signal?.throwIfAborted, 'function');
+});
+
+await check('openPathInFileManager：只有 openPath 时走它', async () => {
+  const ctx = openerCtx({
+    openPath: {
+      canOpenPath: () => true,
+      async openPath({ path }) {
+        return { opened: path === 'D:/proj' };
+      },
+    },
+  });
+  assert.deepEqual(await openPathInFileManager(ctx, 'D:/proj'), { opened: true });
+});
+
+await check('openPathInFileManager：一个都没有 → 如实说明能力不足', async () => {
+  const result = await openPathInFileManager(openerCtx(), 'D:/proj');
+  assert.equal(result.opened, false);
+  assert.match(result.reason, /没有提供/);
+});
+
 console.log(`\n${passed} checks passed${failed > 0 ? `, ${failed} FAILED` : ''}`);
 if (failed > 0) process.exitCode = 1;
-
 

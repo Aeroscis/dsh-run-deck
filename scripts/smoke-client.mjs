@@ -769,6 +769,33 @@ await (async () => {
     assert.equal(flat.includes('跑完了'), false, '面板里不该再有"这些都跑完了"的说明');
   });
 
+  await check('运行失败：⚙ 那行写出原因，条上亮「启动失败」并把原因带上（不是只留 exit=null）', () => {
+    // 真实事故：清单的 cwd 在这台机器上不存在 → PTY 结算失败，记录只剩 exit=null，
+    // 界面上就是"点了一下什么都没发生"。
+    const failed = {
+      runId: 'r-fail',
+      projectRoot: 'D:/p',
+      entryId: 'gallery',
+      label: 'Gallery',
+      status: 'exited',
+      startedAt: 500,
+      exitCode: null,
+      signal: null,
+      error: '工作目录不存在：D:/qjin/build/out-qt6/Release',
+    };
+
+    const panel = mountInteractions('SettingsPanel', { ...baseBarProps, runs: [failed] });
+    const panelText = panel.buttonText({ children: panel.tree.children });
+    assert.ok(panelText.includes('工作目录不存在'), `面板要写出原因：${panelText}`);
+    assert.ok(panelText.includes('out-qt6'), '原因里要带上是哪个目录');
+
+    // 条上：最新一条带 error 的运行会让「启动失败」亮起来——`lastError` 只覆盖"发起即失败"，
+    // PTY 结算失败是事后才知道的，不能只躺在日志里。
+    const bar = mountInteractions('FloatingBar', { ...baseBarProps, runs: [failed], lastError: null });
+    const barText = bar.buttonText({ children: bar.tree.children });
+    assert.ok(barText.includes(x.ZH.runFailed), `条上要有「${x.ZH.runFailed}」：${barText}`);
+  });
+
   await check('projectNameOf：Windows / POSIX 路径与结尾斜杠都取到最后一段', () => {
     assert.equal(x.projectNameOf('D:\\Flora\\ProgramProjects\\cteno'), 'cteno');
     assert.equal(x.projectNameOf('D:/Flora/ProgramProjects/cteno'), 'cteno');

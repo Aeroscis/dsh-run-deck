@@ -26,7 +26,7 @@ import {
   MANIFEST_RELATIVE_PATH,
   normalizeRoot,
 } from './projects.js';
-import { messageOf } from './sessions.js';
+import { canOpenPath, messageOf } from './sessions.js';
 import {
   effectiveButtons,
   emptyLayoutFile,
@@ -944,6 +944,29 @@ export class RunDeckManager {
     }
 
     const commandLine = renderCommandLine(runEntry);
+
+    /*
+     * 预检工作目录。
+     *
+     * 这是"点一下什么都没发生"的头号原因：清单里的 `options.cwd` 指向这台机器上
+     * 不存在的目录（典型是 Windows 构建路径在 Linux 上、或还没构建过的 out/ 目录）。
+     * 不预检的话 `spawnTerminal` 仍会给出一个句柄，失败要到 `handle.done` 被拒绝时
+     * 才浮现，记录里只剩 `exit=null`——界面上看起来就是"跑过了、没窗口"。
+     */
+    try {
+      const stats = await stat(runEntry.cwd);
+      if (!stats.isDirectory()) throw new Error('not a directory');
+    } catch {
+      const message = `工作目录不存在：${runEntry.cwd}`;
+      this.recordWarning(message, request.projectRoot);
+      this.deps.log('warn', `${message}（${entry.label}）`);
+      return failure(
+        ERROR_CODES.spawn,
+        message,
+        '清单里的 options.cwd 在这台机器上不存在；先构建它，或把清单里的路径改成正确的目录。',
+      );
+    }
+
     let handle: DshSubprocessTerminalHandle;
     try {
       handle = await spawnRunTerminal(route.route, runEntry, commandLine, request.sessionId, request.env);
@@ -994,6 +1017,20 @@ export class RunDeckManager {
       this.pollOnce(runId);
       if (this.runs.get(runId)?.status !== 'exited') {
         this.settleRun(runId, tap.outcome ?? { exitCode: null, signal: null });
+      }
+      /*
+       * 结算失败（`handle.done` 被 reject）要落到记录上并报出来。
+       *
+       * 只写进输出的话，界面上这条 run 就是一个正常的 `exited · exit null`——
+       * 用户看不到任何原因（实测就是这么"点了没反应"的）。记录上的 `error`
+       * 会被面板与按钮条当成失败展示。
+       */
+      if (tap.failure !== undefined) {
+        const message = `启动失败：${tap.failure}`;
+        const settled = this.runs.get(runId);
+        if (settled !== undefined) settled.error = message;
+        this.recordWarning(`${entry.label}：${message}`, request.projectRoot);
+        this.deps.log('warn', `${message}（${entry.label}，${runId}）`);
       }
     });
     this.deps.log(
@@ -2037,17 +2074,14 @@ export class RunDeckManager {
 
   capabilities(): RunDeckCapabilities {
     const subprocess = probeSubprocess(this.deps.ctx);
-    const controller = this.deps.ctx.get<DshSessionControllerService>('sessionController');
-    const openPath = this.deps.ctx.get<DshOpenPathService>('openPath');
     return {
       subprocess: subprocess.available,
       ...(subprocess.reason !== undefined ? { subprocessReason: subprocess.reason } : {}),
       webServer: this.deps.ctx.get<DshWebServerService>('webServer') !== undefined,
       commands: this.deps.ctx.get<DshCommandsService>('commands') !== undefined,
       settings: this.deps.ctx.get<DshConfigEditorService>('configEditor') !== undefined,
-      canOpenPath:
-        controller?.canOpenWorkspacePath?.() === true ||
-        (openPath?.canOpenPath?.() ?? false),
+      // 打开目录的能力判定只有一处（见 sessions.ts）：0.3.x 看 desktopFiles，旧宿主看旧接口。
+      canOpenPath: canOpenPath(this.deps.ctx),
     };
   }
 
