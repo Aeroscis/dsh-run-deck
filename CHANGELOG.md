@@ -4,7 +4,23 @@
 
 发布渠道：npm [`@aeroscis/dsh-run-deck`](https://www.npmjs.com/package/@aeroscis/dsh-run-deck) · 源码 <https://github.com/Aeroscis/dsh-run-deck>
 
-## [Unreleased]
+## [0.1.7] - 2026-12-14
+
+### 兼容：DSH 0.3.0
+
+- **范围放宽到 0.3.x**：`engines.dsh` 与 peer 加上 `^0.3.0-0`（0.2.x 与 0.3.x 都收，0.4 起仍拒载），
+  `dsh-baseline.json` 推进到 0.3.0-rc.1。
+- **「打开目录」换宿主接口**：`sessionController.openWorkspacePath` 在 0.2.3-alpha.3 被
+  `ctx.desktopFiles` 取代，0.3.0 的宿主产物里旧方法已完全不存在。现在优先
+  `desktopFiles.canOpen()` / `open({ path }, signal)`，旧宿主退回旧接口；
+  `capabilities.canOpenPath` 的判定也收敛到同一处（`src/sessions.ts`），不再在 `manager.ts` 里抄一份。
+- **起跑失败会说出来**（原来只写日志，界面剩一条 `exited · exit null`）：
+  - 起跑前预检 `options.cwd`，目录不存在当场返回「工作目录不存在：<路径>」，
+    并进 ⚙ 的告警——典型场景是清单指向 Windows 的构建目录，在 Linux 上必然不存在；
+  - PTY 结算失败（`handle.done` 被拒）写进运行记录的 `error`，⚙ 面板的运行行用红字写出原因，
+    按钮条也会亮「启动失败」并可点开看全文。
+- 在 0.3.0-rc.1 上实测：`npm run compat` 为 UNCHANGED；真跑一条 Qt GUI 条目（Linux 构建）
+  能正常起窗；清单指向不存在的 Windows 构建目录时给出上面那条可读原因。
 
 ### 新增
 
