@@ -389,8 +389,8 @@ await (async () => {
   });
 
   await check('labelFor 三档密度的文字策略', () => {
-    const button = { entry: 'a', icon: 'eye', group: 'g', order: 1, projectRoot: 'p', entryLabel: 'jin · web' };
-    assert.equal(x.labelFor(button, 'full'), 'jin · web');
+    const button = { entry: 'a', icon: 'eye', group: 'g', order: 1, projectRoot: 'p', entryLabel: 'demo · web' };
+    assert.equal(x.labelFor(button, 'full'), 'demo · web');
     assert.equal(x.labelFor(button, 'icon'), '');
     assert.ok(x.labelFor(button, 'compact').length <= x.COMPACT_MAX_CHARS);
   });
@@ -574,7 +574,7 @@ await (async () => {
 
   await check('可运行项目的按钮三档都带图标框，仅图标档才标 data-icon-only', () => {
     const buttons = [
-      { entry: 'a/web', icon: 'eye', group: 'g', order: 10, projectRoot: 'D:/p', entryLabel: '启动 Piscellum' },
+      { entry: 'a/web', icon: 'eye', group: 'g', order: 10, projectRoot: 'D:/p', entryLabel: '启动 Sandbox' },
     ];
     for (const density of ['full', 'compact', 'icon']) {
       const m = mountInteractions('FloatingBar', { ...baseBarProps, density, buttons });
@@ -596,23 +596,23 @@ await (async () => {
   await check('管理面板的删除有二次确认：直接删除不动手、取消回得来、确认只删那一条', async () => {
     const entries = [
       {
-        id: 'piscellum/launch',
-        label: '启动 Piscellum',
+        id: 'sandbox/launch',
+        label: '启动 Sandbox',
         command: 'cmd',
         args: ['/c', 'bin\\启动全套.bat'],
         cwd: 'D:/p',
       },
       {
-        id: 'piscellum/client',
+        id: 'sandbox/client',
         label: '只启动客户端',
-        command: 'piscellum.exe',
+        command: 'sandbox.exe',
         args: [],
         cwd: 'D:/p/bin/client',
       },
     ];
     const buttons = [
-      { entry: 'piscellum/launch', icon: 'play', group: '运行', order: 10, projectRoot: 'D:/p', entryLabel: '启动 Piscellum' },
-      { entry: 'piscellum/client', icon: 'desktop', group: '运行', order: 20, projectRoot: 'D:/p', entryLabel: '只启动客户端' },
+      { entry: 'sandbox/launch', icon: 'play', group: '运行', order: 10, projectRoot: 'D:/p', entryLabel: '启动 Sandbox' },
+      { entry: 'sandbox/client', icon: 'desktop', group: '运行', order: 20, projectRoot: 'D:/p', entryLabel: '只启动客户端' },
     ];
     const calls = { delete: [], pin: [] };
     const props = {
@@ -646,13 +646,13 @@ await (async () => {
     assert.equal(confirmButtons().length, 0, '取消后确认按钮要消失');
     assert.equal(calls.delete.length, 0, '取消没有删任何任务');
 
-    // 复进确认态、这次真的确认：只删被确认的那一条（第一行 = piscellum/launch）
+    // 复进确认态、这次真的确认：只删被确认的那一条（第一行 = sandbox/launch）
     deleteButtons()[0].props.onClick();
     m.flush();
     confirmButtons()[0].props.onClick();
     await new Promise((resolve) => setTimeout(resolve, 0));
     m.flush();
-    assert.deepEqual(calls.delete, ['piscellum/launch'], `确认的删除只对那一条：${JSON.stringify(calls.delete)}`);
+    assert.deepEqual(calls.delete, ['sandbox/launch'], `确认的删除只对那一条：${JSON.stringify(calls.delete)}`);
     assert.equal(confirmButtons().length, 0, '确认完退回普通行');
 
     // 行内图钉：已钉行的按钮是「从按钮条收起」，点击 → onPin(entry, false)
@@ -660,7 +660,7 @@ await (async () => {
     assert.ok(hideBtn, '已钉行应当显示「从按钮条收起」');
     hideBtn.props.onClick();
     await new Promise((resolve) => setTimeout(resolve, 0));
-    assert.deepEqual(calls.pin[0], ['piscellum/launch', false], '点「收起」调用的是 onPin(entry, false)');
+    assert.deepEqual(calls.pin[0], ['sandbox/launch', false], '点「收起」调用的是 onPin(entry, false)');
 
     // 每一行还有一个「编辑」：点击 → onOpenEdit(那一行的 entry id)
     const editCalls = [];
@@ -672,13 +672,13 @@ await (async () => {
     const editButtons = () => m2.buttonsIn(m2.tree).filter((node) => m2.buttonText(node) === x.ZH.editEntry);
     assert.equal(editButtons().length, 2, '每一行一个「编辑」');
     editButtons()[1].props.onClick();
-    assert.deepEqual(editCalls, ['piscellum/client'], '点「编辑」要带上那一行的 entry id');
+    assert.deepEqual(editCalls, ['sandbox/client'], '点「编辑」要带上那一行的 entry id');
   });
 
   /* ── 交互级：⚙ 面板里 run 记录的分组 ── */
 
   await check('⚙ 面板：只有 `exited` 才进「最近结束」，标题写着"进行中"的那段绝不列历史', () => {
-    // 用户报的现象：面板上「进行中的运行」下面列着一串 `Cteno · debug · exited · exit 0`，
+    // 用户报的现象：面板上「进行中的运行」下面列着一串 `App · debug · exited · exit 0`，
     // "明明没在运行了"。两条独立的毛病：界面不过滤（全量铺出来），宿主也从不清记录。
     const runs = [
       { runId: 'r1', projectRoot: 'D:/p', entryId: 'a', label: '还在跑的服务', status: 'running', startedAt: 300 },
@@ -734,27 +734,27 @@ await (async () => {
     const runs = [
       {
         runId: 'r1',
-        projectRoot: 'D:\\Flora\\ProgramProjects\\cteno',
+        projectRoot: 'D:\\work\\app',
         entryId: 'debug',
         label: 'debug',
         status: 'exited',
         startedAt: 300,
         exitCode: 0,
         // 故意带一屏输出：它**不该**出现在面板里
-        tail: ['[Cteno] 窗口地址: ctenod 托管的前端（生产形态）', '[Cteno] 启动 ctenod (127.0.0.1:7200) ...'],
+        tail: ['[App] 窗口地址: appd 托管的前端（生产形态）', '[App] 启动 appd (127.0.0.1:7200) ...'],
       },
     ];
     const m = mountInteractions('SettingsPanel', { ...baseBarProps, runs });
     const flat = m.buttonText({ children: m.tree.children });
 
     // 项目名要出现（从路径最后一段取，反斜杠也要认）
-    assert.ok(flat.includes('cteno'), `行里要写清是哪个工作区（实际：${flat}）`);
+    assert.ok(flat.includes('app'), `行里要写清是哪个工作区（实际：${flat}）`);
     // 按钮名要出现
     assert.ok(flat.includes('debug'), '行里要写清是哪个按钮');
     // 状态要是**人话**（走字典），不是裸的 `exited`
     assert.ok(flat.includes(x.ZH.exited), '状态要用人话（走 t(run.status)）');
 
-    // 输出不许抄进来：这两句是 cteno 脚本自己的输出，属于悬浮卡的地盘
+    // 输出不许抄进来：这两句是 app 脚本自己的输出，属于悬浮卡的地盘
     assert.equal(flat.includes('窗口地址'), false, '⚙ 面板把 run 的输出抄进来了');
     assert.equal(flat.includes('127.0.0.1:7200'), false, '⚙ 面板把 run 的输出抄进来了');
 
@@ -775,13 +775,13 @@ await (async () => {
     const failed = {
       runId: 'r-fail',
       projectRoot: 'D:/p',
-      entryId: 'gallery',
-      label: 'Gallery',
+      entryId: 'server',
+      label: 'Server',
       status: 'exited',
       startedAt: 500,
       exitCode: null,
       signal: null,
-      error: '工作目录不存在：D:/qjin/build/out-qt6/Release',
+      error: '工作目录不存在：D:/other/build/out-qt6/Release',
     };
 
     const panel = mountInteractions('SettingsPanel', { ...baseBarProps, runs: [failed] });
@@ -797,11 +797,11 @@ await (async () => {
   });
 
   await check('projectNameOf：Windows / POSIX 路径与结尾斜杠都取到最后一段', () => {
-    assert.equal(x.projectNameOf('D:\\Flora\\ProgramProjects\\cteno'), 'cteno');
-    assert.equal(x.projectNameOf('D:/Flora/ProgramProjects/cteno'), 'cteno');
-    assert.equal(x.projectNameOf('D:/Flora/ProgramProjects/cteno/'), 'cteno');
-    assert.equal(x.projectNameOf('D:\\Flora\\ProgramProjects\\cteno\\\\'), 'cteno');
-    assert.equal(x.projectNameOf('cteno'), 'cteno');
+    assert.equal(x.projectNameOf('D:\\work\\app'), 'app');
+    assert.equal(x.projectNameOf('D:/work/app'), 'app');
+    assert.equal(x.projectNameOf('D:/work/app/'), 'app');
+    assert.equal(x.projectNameOf('D:\\work\\app\\\\'), 'app');
+    assert.equal(x.projectNameOf('app'), 'app');
   });
 
   await check('sameProjectPath：旧宿主没有 projectRuns 时按焦点项目自己筛（大小写 / 斜杠不敏感）', () => {
@@ -1199,9 +1199,9 @@ await (async () => {
   await check('输出悬浮卡：未钉 = 📌 普通卡 / 已钉 = 📍 品牌色描边；空 run 给空态；图钉回调到位', () => {
     const run = {
       runId: 'r1',
-      entryId: 'piscellum/launch',
+      entryId: 'sandbox/launch',
       projectRoot: 'D:/p',
-      label: '启动 Piscellum',
+      label: '启动 Sandbox',
       status: 'running',
       tail: ['[启动] ready http://127.0.0.1:8800'],
     };
@@ -1284,9 +1284,9 @@ await (async () => {
   await check('输出卡字号钮：A− / 当前档位 / A+ 三颗，±1 档回调、到头变灰、点数字回默认', () => {
     const run = {
       runId: 'r1',
-      entryId: 'piscellum/launch',
+      entryId: 'sandbox/launch',
       projectRoot: 'D:/p',
-      label: '启动 Piscellum',
+      label: '启动 Sandbox',
       status: 'running',
       tail: ['ready'],
     };
@@ -1425,12 +1425,12 @@ await (async () => {
 
   await check('浮动条悬停接线：活动按钮悬停出卡、图钉回调带上条目、拿开过了缓冲就收卡', async () => {
     const buttons = [
-      { entry: 'piscellum/launch', icon: 'play', group: '运行', order: 10, projectRoot: 'D:/p', entryLabel: '启动 Piscellum', active: true, status: 'running' },
-      { entry: 'piscellum/client', icon: 'desktop', group: '运行', order: 20, projectRoot: 'D:/p', entryLabel: '只启动客户端', active: true, status: 'running' },
+      { entry: 'sandbox/launch', icon: 'play', group: '运行', order: 10, projectRoot: 'D:/p', entryLabel: '启动 Sandbox', active: true, status: 'running' },
+      { entry: 'sandbox/client', icon: 'desktop', group: '运行', order: 20, projectRoot: 'D:/p', entryLabel: '只启动客户端', active: true, status: 'running' },
     ];
     const runs = [
-      { runId: 'r1', entryId: 'piscellum/launch', projectRoot: 'D:/p', label: '启动 Piscellum', status: 'running', tail: ['[启动] ready http://x'] },
-      { runId: 'r2', entryId: 'piscellum/client', projectRoot: 'D:/p', label: '只启动客户端', status: 'running', tail: ['client up'] },
+      { runId: 'r1', entryId: 'sandbox/launch', projectRoot: 'D:/p', label: '启动 Sandbox', status: 'running', tail: ['[启动] ready http://x'] },
+      { runId: 'r2', entryId: 'sandbox/client', projectRoot: 'D:/p', label: '只启动客户端', status: 'running', tail: ['client up'] },
     ];
     const toggled = [];
     const props = {
@@ -1450,13 +1450,13 @@ await (async () => {
     hoverBtn.props.onMouseEnter({ currentTarget: { offsetLeft: 42 } });
     m.flush();
     assert.equal(cards().length, 1, `悬停要出卡：${cards().length}`);
-    assert.equal(cards()[0].props.run.label, '启动 Piscellum', '卡里带的是这条 run');
+    assert.equal(cards()[0].props.run.label, '启动 Sandbox', '卡里带的是这条 run');
     // 字号是壳的偏好，条负责把它接到卡上（卡头的 A−/A+ 才能真的改到字号）
     assert.equal(cards()[0].props.font, x.OUTPUT_FONT_DEFAULT, '条没把字号传给卡');
     assert.equal(typeof cards()[0].props.onFont, 'function', '条没把改字号的回调传给卡');
     // 图钉动作从卡上直接可触发，回调带上条目 id
     cards()[0].props.onTogglePin();
-    assert.deepEqual(toggled, ['piscellum/launch'], '图钉回调要带条目 id');
+    assert.deepEqual(toggled, ['sandbox/launch'], '图钉回调要带条目 id');
 
     // 拿开鼠标：卡片仍有 ~160ms 缓冲，过了缓冲再 flush 卡就收起
     hoverBtn.props.onMouseLeave();
@@ -1472,7 +1472,7 @@ await (async () => {
     const runOf = (overrides) => ({
       runId: 'r1',
       projectRoot: 'D:/p',
-      entryId: 'piscellum/client',
+      entryId: 'sandbox/client',
       label: '启动客户端',
       status: 'running',
       startedAt: 1,
@@ -1480,7 +1480,7 @@ await (async () => {
       ...overrides,
     });
     const root = 'D:/p';
-    const id = 'piscellum/client';
+    const id = 'sandbox/client';
 
     assert.equal(x.autoPinnedRunEnded([runOf({})], root, id), false, '还在跑就不该收');
     assert.equal(

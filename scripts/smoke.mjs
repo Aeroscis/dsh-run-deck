@@ -190,8 +190,8 @@ await check('命令行渲染：带空格的参数加引号', () => {
 
 await check('endsPattern 命中即 ready，第 1 组当 URL', () => {
   const result = matchReady(
-    { endsPattern: 'gallery ready at (http://\\S+)' },
-    '✓ gallery ready at http://localhost:5180/',
+    { endsPattern: 'server ready at (http://\\S+)' },
+    '✓ server ready at http://localhost:5180/',
   );
   assert.equal(result.ready, true);
   assert.equal(result.url, 'http://localhost:5180/');
@@ -202,7 +202,7 @@ await check('beginsPattern 单独存在时不产生 ready', () => {
 });
 
 await check('不可编译的 pattern 按"不匹配"处理，不抛错', () => {
-  const result = matchReady({ endsPattern: 'gallery (ready at' }, 'gallery ready at x');
+  const result = matchReady({ endsPattern: 'server (ready at' }, 'server ready at x');
   assert.equal(result.ready, false);
 });
 
@@ -217,10 +217,10 @@ await check('layout 的原子写 + 读回', async () => {
   const file = join(dir, 'layout.json');
   await writeLayoutFile(
     file,
-    withProjectButtons(emptyLayoutFile(), 'D:/p/jin', { 'jin/web': { pinned: false } }),
+    withProjectButtons(emptyLayoutFile(), 'D:/p/demo', { 'demo/web': { pinned: false } }),
   );
   const read = await readLayoutFile(file);
-  assert.equal(layoutFor(read, 'D:/p/jin').buttons['jin/web']?.pinned, false);
+  assert.equal(layoutFor(read, 'D:/p/demo').buttons['demo/web']?.pinned, false);
 });
 
 await check('布局文件不存在时是空覆盖（不是错误）', async () => {
@@ -243,11 +243,11 @@ await check('坏 layout 文件当空覆盖，不卡启动', () => {
 });
 
 await check('v1 平铺 layout 读成 v2：密度变全局缺省档，按钮覆盖进共享桶', () => {
-  const file = coerceLayoutFile({ buttons: { 'jin/web': { pinned: false } }, density: 'compact' });
+  const file = coerceLayoutFile({ buttons: { 'demo/web': { pinned: false } }, density: 'compact' });
   assert.equal(file.version, 2);
   assert.equal(file.defaultDensity, 'compact');
   // 旧覆盖不是丢了、也不是塞给某个项目，而是对所有项目生效（等同旧行为）
-  assert.equal(layoutFor(file, 'D:/p/anything').buttons['jin/web']?.pinned, false);
+  assert.equal(layoutFor(file, 'D:/p/anything').buttons['demo/web']?.pinned, false);
   assert.equal(layoutFor(file, 'D:/p/anything').density, 'compact');
   // 旧文件里没写密度：不预设
   assert.equal(coerceLayoutFile({ buttons: {} }).defaultDensity, undefined);
@@ -255,65 +255,65 @@ await check('v1 平铺 layout 读成 v2：密度变全局缺省档，按钮覆�
 
 await check('密度按项目分开：一个项目切紧凑不影响另一个项目', () => {
   let file = emptyLayoutFile();
-  file = withProjectDensity(file, 'D:/p/jin', 'compact');
-  assert.equal(layoutFor(file, 'D:/p/jin').density, 'compact');
-  assert.equal(layoutFor(file, 'D:/p/cteno').density, undefined, '另一个项目不该跟着变');
-  file = withProjectDensity(file, 'D:/p/cteno', 'icon');
-  assert.equal(layoutFor(file, 'D:/p/cteno').density, 'icon');
-  assert.equal(layoutFor(file, 'D:/p/jin').density, 'compact', '改 B 不该动 A');
+  file = withProjectDensity(file, 'D:/p/demo', 'compact');
+  assert.equal(layoutFor(file, 'D:/p/demo').density, 'compact');
+  assert.equal(layoutFor(file, 'D:/p/app').density, undefined, '另一个项目不该跟着变');
+  file = withProjectDensity(file, 'D:/p/app', 'icon');
+  assert.equal(layoutFor(file, 'D:/p/app').density, 'icon');
+  assert.equal(layoutFor(file, 'D:/p/demo').density, 'compact', '改 B 不该动 A');
   // 没有项目根目录 = 写全局缺省档（只影响没单独选过的项目）
   file = withProjectDensity(file, undefined, 'full');
   assert.equal(file.defaultDensity, 'full');
   assert.equal(layoutFor(file, 'D:/p/other').density, 'full');
-  assert.equal(layoutFor(file, 'D:/p/jin').density, 'compact', '项目自己的档位优先于缺省档');
+  assert.equal(layoutFor(file, 'D:/p/demo').density, 'compact', '项目自己的档位优先于缺省档');
 });
 
 await check('按钮覆盖按项目分开：同名 entry id 不互相影响', () => {
   let file = emptyLayoutFile();
-  file = withProjectButtons(file, 'D:/p/tailtale', { mode: { pinned: false } });
-  assert.equal(layoutFor(file, 'D:/p/tailtale').buttons['mode']?.pinned, false);
-  assert.equal(layoutFor(file, 'D:/p/ceola').buttons['mode'], undefined, '另一个项目的 mode 不该被收起');
+  file = withProjectButtons(file, 'D:/p/scratch', { mode: { pinned: false } });
+  assert.equal(layoutFor(file, 'D:/p/scratch').buttons['mode']?.pinned, false);
+  assert.equal(layoutFor(file, 'D:/p/sample').buttons['mode'], undefined, '另一个项目的 mode 不该被收起');
   // 写 B 只碰 B 的分组
-  file = withProjectButtons(file, 'D:/p/ceola', { mode: { icon: 'eye' } });
-  assert.equal(layoutFor(file, 'D:/p/ceola').buttons['mode']?.pinned, undefined);
-  assert.equal(layoutFor(file, 'D:/p/tailtale').buttons['mode']?.pinned, false);
+  file = withProjectButtons(file, 'D:/p/sample', { mode: { icon: 'eye' } });
+  assert.equal(layoutFor(file, 'D:/p/sample').buttons['mode']?.pinned, undefined);
+  assert.equal(layoutFor(file, 'D:/p/scratch').buttons['mode']?.pinned, false);
 });
 
 await check('项目键比对大小写与分隔符不敏感（同一个目录不会存两份）', () => {
   let file = emptyLayoutFile();
-  file = withProjectDensity(file, 'D:\\P\\Jin', 'compact');
-  assert.equal(layoutFor(file, 'd:/p/jin').density, 'compact');
-  file = withProjectDensity(file, 'd:/p/jin/', 'icon');
+  file = withProjectDensity(file, 'D:\\P\\Demo', 'compact');
+  assert.equal(layoutFor(file, 'd:/p/demo').density, 'compact');
+  file = withProjectDensity(file, 'd:/p/demo/', 'icon');
   assert.equal(Object.keys(file.projects).length, 1, '同一个目录只该有一份');
-  assert.equal(layoutFor(file, 'D:/p/jin').density, 'icon');
+  assert.equal(layoutFor(file, 'D:/p/demo').density, 'icon');
 });
 
 await check('共享桶与项目分组是字段级合并（收起 + 新图标能同时成立）', () => {
   let file = emptyLayoutFile();
   file = withProjectButtons(file, SHARED_LAYOUT_KEY, { port: { pinned: false } });
-  file = withProjectButtons(file, 'D:/p/jin', { port: { icon: 'eye' } });
-  const merged = layoutFor(file, 'D:/p/jin');
+  file = withProjectButtons(file, 'D:/p/demo', { port: { icon: 'eye' } });
+  const merged = layoutFor(file, 'D:/p/demo');
   assert.equal(merged.buttons['port']?.pinned, false, '共享桶里的收起不该被项目分组盖掉');
   assert.equal(merged.buttons['port']?.icon, 'eye');
   // ownLayoutOf 只返回本项目自己那一份（写路径不能把共享桶复制进来）
-  assert.deepEqual(ownLayoutOf(file, 'D:/p/jin').buttons, { port: { icon: 'eye' } });
+  assert.deepEqual(ownLayoutOf(file, 'D:/p/demo').buttons, { port: { icon: 'eye' } });
 });
 
 await check('隐藏按钮条按工作区记：只写这个项目的分组，取消隐藏后不留空壳', () => {
   let file = emptyLayoutFile();
-  file = withProjectHidden(file, 'D:/p/jin', true);
-  assert.equal(layoutFor(file, 'D:/p/jin').hidden, true);
-  assert.equal(layoutFor(file, 'D:/p/cteno').hidden, undefined, '别的项目不该跟着隐藏');
+  file = withProjectHidden(file, 'D:/p/demo', true);
+  assert.equal(layoutFor(file, 'D:/p/demo').hidden, true);
+  assert.equal(layoutFor(file, 'D:/p/app').hidden, undefined, '别的项目不该跟着隐藏');
   // 隐藏不影响按钮覆盖与密度；改按钮/密度也不能把隐藏抹掉
-  file = withProjectButtons(file, 'D:/p/jin', { web: { pinned: false } });
-  file = withProjectDensity(file, 'D:/p/jin', 'compact');
-  assert.equal(layoutFor(file, 'D:/p/jin').hidden, true, '改按钮/密度不能抹掉隐藏');
-  assert.equal(ownLayoutOf(file, 'D:/p/jin').hidden, true, '写路径要带着隐藏一起写回');
+  file = withProjectButtons(file, 'D:/p/demo', { web: { pinned: false } });
+  file = withProjectDensity(file, 'D:/p/demo', 'compact');
+  assert.equal(layoutFor(file, 'D:/p/demo').hidden, true, '改按钮/密度不能抹掉隐藏');
+  assert.equal(ownLayoutOf(file, 'D:/p/demo').hidden, true, '写路径要带着隐藏一起写回');
   // 取消隐藏：只摘字段，按钮覆盖与密度保留
-  file = withProjectHidden(file, 'D:/p/jin', false);
-  assert.equal(layoutFor(file, 'D:/p/jin').hidden, undefined);
-  assert.equal(layoutFor(file, 'D:/p/jin').density, 'compact', '取消隐藏要保留密度');
-  assert.equal(layoutFor(file, 'D:/p/jin').buttons['web']?.pinned, false, '取消隐藏要保留按钮覆盖');
+  file = withProjectHidden(file, 'D:/p/demo', false);
+  assert.equal(layoutFor(file, 'D:/p/demo').hidden, undefined);
+  assert.equal(layoutFor(file, 'D:/p/demo').density, 'compact', '取消隐藏要保留密度');
+  assert.equal(layoutFor(file, 'D:/p/demo').buttons['web']?.pinned, false, '取消隐藏要保留按钮覆盖');
   // 只有隐藏这一项时，取消隐藏把整格删掉，不留空壳
   let lone = withProjectHidden(emptyLayoutFile(), 'D:/p/lone', true);
   assert.deepEqual(Object.keys(lone.projects), ['D:/p/lone']);
@@ -540,41 +540,41 @@ await check('需求给的完整样例能读能解析', () => {
     inputs: [{ id: 'mode', type: 'pickString', options: ['dev', 'web', 'release'], default: 'web' }],
     tasks: [
       {
-        label: 'jin · web',
-        id: 'jin/web',
+        label: 'demo · web',
+        id: 'demo/web',
         type: 'shell',
         command: 'python',
-        args: ['start_gallery_web.py', '--mode', '${input:mode}'],
+        args: ['start_server_web.py', '--mode', '${input:mode}'],
         options: { cwd: '${workspaceFolder}' },
         isBackground: true,
         problemMatcher: {
           background: {
             activeOnStart: true,
             beginsPattern: '·',
-            endsPattern: 'gallery ready at (http://\\S+)',
+            endsPattern: 'server ready at (http://\\S+)',
           },
         },
         serverReadyAction: {
           action: 'openExternally',
-          pattern: 'gallery ready at (http://\\S+)',
+          pattern: 'server ready at (http://\\S+)',
           uriFormat: '%s',
         },
         presentation: { panel: 'dedicated', reveal: 'always', clear: true },
       },
     ],
-    buttons: [{ entry: 'jin/web', icon: 'eye', pane: 'float' }],
+    buttons: [{ entry: 'demo/web', icon: 'eye', pane: 'float' }],
   };
   const { document: coerced, warnings } = coerceDocument(document);
   assert.deepEqual(warnings, []);
-  // 项目根要用真实存在的绝对路径：'D:/jin' 在 POSIX 上不是绝对路径，
-  // resolve 之后会变成 $PWD/D:/jin，断言只在 Windows 上碰巧成立。
+  // 项目根要用真实存在的绝对路径：'D:/demo' 在 POSIX 上不是绝对路径，
+  // resolve 之后会变成 $PWD/D:/demo，断言只在 Windows 上碰巧成立。
   const root = mkdtempSync(join(tmpdir(), 'run-deck-sample-'));
   const entries = resolveEntries(root, coerced);
   // resolveEntries 把路径统一成正斜杠，比较前也要归一化，否则 Windows 上必然不等。
   const slashes = (value) => String(value).replace(/\\/g, '/');
-  assert.equal(entries[0]?.id, 'jin/web');
+  assert.equal(entries[0]?.id, 'demo/web');
   assert.equal(slashes(entries[0]?.cwd), slashes(root));
-  assert.deepEqual(entries[0]?.args, ['start_gallery_web.py', '--mode', 'web']);
+  assert.deepEqual(entries[0]?.args, ['start_server_web.py', '--mode', 'web']);
 });
 
 /* ── 从磁盘读一个真实样例 ── */
@@ -638,36 +638,36 @@ await check('清单还在旧位置 .dsh/run.json：照常读写并告警；新�
  * 第 3 步：事件钩子（problemMatcher.background / serverReadyAction / onReady）
  * ================================================================== */
 
-/** 造一组测试条目：jin/web（就绪 → 接 jin/desktop）、a↔b 成环、无钩子的一条。 */
+/** 造一组测试条目：demo/web（就绪 → 接 demo/desktop）、a↔b 成环、无钩子的一条。 */
 function fixture() {
   const { document } = coerceDocument({
     inputs: [{ id: 'mode', type: 'pickString', options: ['dev', 'web'], default: 'web' }],
     tasks: [
       {
         label: 'web',
-        id: 'jin/web',
+        id: 'demo/web',
         command: 'python',
-        args: ['start_gallery_web.py'],
+        args: ['start_server_web.py'],
         isBackground: true,
         problemMatcher: {
           background: {
             activeOnStart: true,
             beginsPattern: '·',
-            endsPattern: 'gallery ready at (http://\\S+)',
+            endsPattern: 'server ready at (http://\\S+)',
           },
         },
         serverReadyAction: {
           action: 'openExternally',
-          pattern: 'gallery ready at (http://\\S+)',
+          pattern: 'server ready at (http://\\S+)',
           uriFormat: '%s',
         },
-        onReady: 'jin/desktop',
+        onReady: 'demo/desktop',
       },
       {
         label: 'desktop',
-        id: 'jin/desktop',
+        id: 'demo/desktop',
         command: 'python',
-        args: ['start_gallery_desktop.py'],
+        args: ['start_server_desktop.py'],
         isBackground: true,
         problemMatcher: {
           background: {
@@ -679,7 +679,7 @@ function fixture() {
       },
       {
         label: 'no hooks',
-        id: 'jin/plain',
+        id: 'demo/plain',
         command: 'echo',
       },
       {
@@ -696,7 +696,7 @@ function fixture() {
       },
     ],
   });
-  const entries = resolveEntries('D:/jin', document);
+  const entries = resolveEntries('D:/demo', document);
   const byId = new Map(entries.map((entry) => [entry.id, entry]));
   return {
     entries,
@@ -711,7 +711,7 @@ function fixture() {
 await check('beginsPattern 未命中时，endsPattern 不生效', () => {
   const fx = fixture();
   const state = initialHookState(false); // activeOnStart: false → 要等 beginsPattern
-  const outcome = observeLine(state, fx.get('jin/web'), 'gallery ready at http://x/', fx.entries);
+  const outcome = observeLine(state, fx.get('demo/web'), 'server ready at http://x/', fx.entries);
   assert.equal(outcome.becameReady, false);
   assert.equal(outcome.state.began, false, 'beginsPattern 没出现就不该开始匹配');
   assert.equal(outcome.open, undefined);
@@ -720,8 +720,8 @@ await check('beginsPattern 未命中时，endsPattern 不生效', () => {
 await check('beginsPattern 命中后，同一句 endsPattern 就 ready', () => {
   const fx = fixture();
   let state = initialHookState(false);
-  state = observeLine(state, fx.get('jin/web'), '· starting', fx.entries).state;
-  const outcome = observeLine(state, fx.get('jin/web'), '✓ gallery ready at http://localhost:5180/', fx.entries);
+  state = observeLine(state, fx.get('demo/web'), '· starting', fx.entries).state;
+  const outcome = observeLine(state, fx.get('demo/web'), '✓ server ready at http://localhost:5180/', fx.entries);
   assert.equal(outcome.becameReady, true);
   assert.equal(outcome.state.ready, true);
   assert.equal(outcome.state.url, 'http://localhost:5180/');
@@ -731,21 +731,21 @@ await check('activeOnStart:true 时进程一起来就算已开始', () => {
   const fx = fixture();
   const state = initialHookState(true);
   assert.equal(state.began, true);
-  const outcome = observeLine(state, fx.get('jin/web'), 'gallery ready at http://l:1/', fx.entries);
+  const outcome = observeLine(state, fx.get('demo/web'), 'server ready at http://l:1/', fx.entries);
   assert.equal(outcome.becameReady, true);
 });
 
 await check('serverReadyAction 在 ready 时被触发一次，且 uriFormat 生效', () => {
   const fx = fixture();
   const state = initialHookState(true);
-  const outcome = observeLine(state, fx.get('jin/web'), 'gallery ready at http://localhost:5180/', fx.entries);
+  const outcome = observeLine(state, fx.get('demo/web'), 'server ready at http://localhost:5180/', fx.entries);
   assert.deepEqual(outcome.open, {
     action: 'openExternally',
     uri: 'http://localhost:5180/',
     captured: 'http://localhost:5180/',
   });
   // 第二次同样的 ready 行：不再触发
-  const again = observeLine(outcome.state, fx.get('jin/web'), 'gallery ready at http://l:1/', fx.entries);
+  const again = observeLine(outcome.state, fx.get('demo/web'), 'server ready at http://l:1/', fx.entries);
   assert.equal(again.open, undefined);
   assert.equal(again.state.opened, true);
 });
@@ -765,29 +765,29 @@ await check('uriFormat 缺省时原样打开抓到的地址', () => {
 
 await check('没有 serverReadyAction 时不产生 open', () => {
   const fx = fixture();
-  const outcome = observeLine(initialHookState(true), fx.get('jin/desktop'), 'starting the desktop shell: D:/x.exe', fx.entries);
+  const outcome = observeLine(initialHookState(true), fx.get('demo/desktop'), 'starting the desktop shell: D:/x.exe', fx.entries);
   assert.equal(outcome.becameReady, true);
   assert.equal(outcome.open, undefined);
 });
 
 await check('onReady 只接受 entry id，解析成功时给出目标 entry', () => {
   const fx = fixture();
-  const outcome = observeLine(initialHookState(true), fx.get('jin/web'), 'gallery ready at http://l:1/', fx.entries);
-  assert.equal(outcome.chainTo?.id, 'jin/desktop');
+  const outcome = observeLine(initialHookState(true), fx.get('demo/web'), 'server ready at http://l:1/', fx.entries);
+  assert.equal(outcome.chainTo?.id, 'demo/desktop');
 });
 
 await check('onReady 触发一次后不再重复', () => {
   const fx = fixture();
   const state = initialHookState(true);
-  const first = observeLine(state, fx.get('jin/web'), 'gallery ready at http://l:1/', fx.entries);
-  const second = observeLine(first.state, fx.get('jin/web'), 'gallery ready at http://l:2/', fx.entries);
+  const first = observeLine(state, fx.get('demo/web'), 'server ready at http://l:1/', fx.entries);
+  const second = observeLine(first.state, fx.get('demo/web'), 'server ready at http://l:2/', fx.entries);
   assert.equal(second.chainTo, undefined);
   assert.equal(second.open, undefined);
 });
 
 await check('onReady 不接受命令（带空白/shell 元字符）', () => {
   const fx = fixture();
-  for (const bad of ['jin/desktop --force', 'jin/desktop; rm -rf /', 'npm run dev', 'jin/desktop && echo']) {
+  for (const bad of ['demo/desktop --force', 'demo/desktop; rm -rf /', 'npm run dev', 'demo/desktop && echo']) {
     const result = resolveOnReady(bad, fx.entries);
     assert.equal(result.ok, false, `应当拒绝：${bad}`);
     if (!result.ok) assert.ok(result.reason.includes('只能是 entry id'), result.reason);
@@ -800,7 +800,7 @@ await check('onReady 指向不存在的 id 时报错并列出可用 id', () => {
   assert.equal(result.ok, false);
   if (!result.ok) {
     assert.ok(result.reason.includes('ghost'));
-    assert.ok(result.reason.includes('jin/web'));
+    assert.ok(result.reason.includes('demo/web'));
   }
 });
 
@@ -817,7 +817,7 @@ await check('onReady **不**回落按 label 匹配（label 可重名，不能当
 await check('onReady 成环时跳过（A→B→A 不会互相拉起）', () => {
   const fx = fixture();
   assert.equal(wouldCycle('cycle/a', 'cycle/b', fx.entries), true);
-  assert.equal(wouldCycle('jin/web', 'jin/desktop', fx.entries), false);
+  assert.equal(wouldCycle('demo/web', 'demo/desktop', fx.entries), false);
   // 环的条目走完整个链路：就绪了，但不该拉起对方
   const outcome = observeLine(initialHookState(true), fx.get('cycle/a'), 'anything', fx.entries);
   assert.equal(outcome.chainTo, undefined);
@@ -831,7 +831,7 @@ await check('onReady 指向自己时也当环处理', () => {
 
 await check('没有 problemMatcher.background 的条目不做就绪判定', () => {
   const fx = fixture();
-  const outcome = observeLine(initialHookState(true), fx.get('jin/plain'), 'anything', fx.entries);
+  const outcome = observeLine(initialHookState(true), fx.get('demo/plain'), 'anything', fx.entries);
   assert.equal(outcome.becameReady, false);
   assert.equal(outcome.open, undefined);
   assert.equal(outcome.chainTo, undefined);
@@ -864,7 +864,7 @@ await check('beginsPattern 不可编译时从下一行起都认（否则永远�
         label: 'bad',
         id: 'bad',
         command: 'x',
-        problemMatcher: { background: { beginsPattern: 'gallery (ready at', endsPattern: 'ready' } },
+        problemMatcher: { background: { beginsPattern: 'server (ready at', endsPattern: 'ready' } },
       },
     ],
   });
@@ -890,15 +890,15 @@ await check('endsPattern 不可编译时永远不就绪，不抛错', () => {
   assert.equal(outcome.becameReady, false);
 });
 
-await check('真实样例 jin/web 跑完整链路：begins → ready → open + chain', () => {
+await check('真实样例 demo/web 跑完整链路：begins → ready → open + chain', () => {
   const fx = fixture();
   let state = initialHookState(false);
-  state = observeLine(state, fx.get('jin/web'), '· checking prerequisites', fx.entries).state;
+  state = observeLine(state, fx.get('demo/web'), '· checking prerequisites', fx.entries).state;
   assert.equal(state.began, true);
-  const outcome = observeLine(state, fx.get('jin/web'), '✓ gallery ready at http://localhost:5180/', fx.entries);
+  const outcome = observeLine(state, fx.get('demo/web'), '✓ server ready at http://localhost:5180/', fx.entries);
   assert.equal(outcome.becameReady, true);
   assert.equal(outcome.open?.uri, 'http://localhost:5180/');
-  assert.equal(outcome.chainTo?.id, 'jin/desktop');
+  assert.equal(outcome.chainTo?.id, 'demo/desktop');
   assert.equal(outcome.state.ready, true);
   assert.equal(outcome.state.opened, true);
   assert.equal(outcome.state.chained, true);
@@ -922,11 +922,11 @@ function fakeHost(entries) {
       },
       stop: async (runId) => {
         calls.push({ kind: 'stop', runId });
-        return { ok: true, runId, label: 'l', status: 'exited', entryId: 'jin/web' };
+        return { ok: true, runId, label: 'l', status: 'exited', entryId: 'demo/web' };
       },
       rerun: async (runId) => {
         calls.push({ kind: 'rerun', runId });
-        return { ok: true, runId: 'run-2', label: 'l', status: 'running', entryId: 'jin/web' };
+        return { ok: true, runId: 'run-2', label: 'l', status: 'running', entryId: 'demo/web' };
       },
     },
   };
@@ -1044,9 +1044,9 @@ function commandLineOf(spec) {
 }
 
 const ENTRIES = [
-  { projectRoot: 'D:/jin', entryId: 'jin/web' },
-  { projectRoot: 'D:/jin', entryId: 'jin/desktop' },
-  { projectRoot: 'D:/Ceola', entryId: 'ceola/desktop' },
+  { projectRoot: 'D:/demo', entryId: 'demo/web' },
+  { projectRoot: 'D:/demo', entryId: 'demo/desktop' },
+  { projectRoot: 'D:/Sample', entryId: 'sample/desktop' },
 ];
 
 await check('工具名是 run-deck', async () => {
@@ -1055,12 +1055,12 @@ await check('工具名是 run-deck', async () => {
 
 await check('action=run 按 entry_id 精确定位并发起', async () => {
   const fake = fakeHost(ENTRIES);
-  const result = await dispatchToolArgs({ action: 'run', entry_id: 'jin/web' }, fake.host);
+  const result = await dispatchToolArgs({ action: 'run', entry_id: 'demo/web' }, fake.host);
   assert.equal(result.ok, true);
-  assert.equal(result.entry_id, 'jin/web');
+  assert.equal(result.entry_id, 'demo/web');
   assert.equal(result.run_id, 'run-1');
   assert.equal(fake.calls.length, 1);
-  assert.deepEqual(fake.calls[0], { kind: 'run', projectRoot: 'D:/jin', entryId: 'jin/web' });
+  assert.deepEqual(fake.calls[0], { kind: 'run', projectRoot: 'D:/demo', entryId: 'demo/web' });
 });
 
 await check('action=run 缺 entry_id 时报错，不发起任何调用', async () => {
@@ -1089,9 +1089,9 @@ await check('工具**不接受**自由命令：entry_id 里的命令形态被当
 });
 
 await check('工具**不**回落按 label 匹配（label 可重名，不能当接口）', async () => {
-  const fake = fakeHost([{ projectRoot: 'D:/jin', entryId: 'jin/web' }]);
-  // label 'jin · web' 与 id 不同，不能当 entry_id 用
-  const result = await dispatchToolArgs({ action: 'run', entry_id: 'jin · web' }, fake.host);
+  const fake = fakeHost([{ projectRoot: 'D:/demo', entryId: 'demo/web' }]);
+  // label 'demo · web' 与 id 不同，不能当 entry_id 用
+  const result = await dispatchToolArgs({ action: 'run', entry_id: 'demo · web' }, fake.host);
   assert.equal(result.ok, false);
   assert.equal(fake.calls.length, 0);
 });
@@ -1130,22 +1130,22 @@ await check('未知 action 与缺 action 都报错', async () => {
 
 await check('action 前后的空白被裁掉', async () => {
   const fake = fakeHost(ENTRIES);
-  const result = await dispatchToolArgs({ action: '  run  ', entry_id: ' jin/web ' }, fake.host);
+  const result = await dispatchToolArgs({ action: '  run  ', entry_id: ' demo/web ' }, fake.host);
   assert.equal(result.ok, true);
-  assert.deepEqual(fake.calls[0], { kind: 'run', projectRoot: 'D:/jin', entryId: 'jin/web' });
+  assert.deepEqual(fake.calls[0], { kind: 'run', projectRoot: 'D:/demo', entryId: 'demo/web' });
 });
 
 await check('manager 调用失败时把原因带回，不假装成功', async () => {
   const fake = fakeHost(ENTRIES);
   fake.host.run = () => ({ ok: false, message: '已经有一个进行中的运行' });
-  const result = await dispatchToolArgs({ action: 'run', entry_id: 'jin/web' }, fake.host);
+  const result = await dispatchToolArgs({ action: 'run', entry_id: 'demo/web' }, fake.host);
   assert.equal(result.ok, false);
   assert.match(result.message, /已经有一个进行中的运行/);
 });
 
 await check('成功返回体只用下划线字段名（模型侧是 snake_case）', async () => {
   const fake = fakeHost(ENTRIES);
-  const result = await dispatchToolArgs({ action: 'run', entry_id: 'jin/web' }, fake.host);
+  const result = await dispatchToolArgs({ action: 'run', entry_id: 'demo/web' }, fake.host);
   const keys = Object.keys(result);
   for (const key of keys) assert.ok(!/[A-Z]/u.test(key), `不该出现驼峰键：${key}`);
   assert.ok(keys.includes('entry_id'));
@@ -1161,14 +1161,14 @@ await check('action=create 落进 create 调用（label+command+project_root）'
     return { ok: true, entryId: 'dev-server' };
   };
   const result = await dispatchToolArgs(
-    { action: 'create', label: 'dev server', command: 'npm run dev', project_root: 'D:/jin', is_background: true, ready_pattern: 'http://\\\\S+' },
+    { action: 'create', label: 'dev server', command: 'npm run dev', project_root: 'D:/demo', is_background: true, ready_pattern: 'http://\\\\S+' },
     fake.host,
   );
   assert.equal(result.ok, true);
   assert.equal(result.entry_id, 'dev-server');
   assert.deepEqual(fake.calls[0], {
     kind: 'create',
-    projectRoot: 'D:/jin',
+    projectRoot: 'D:/demo',
     input: { label: 'dev server', command: 'npm run dev', isBackground: true, readyPattern: 'http://\\\\S+' },
   });
 });
@@ -1179,13 +1179,13 @@ await check('action=create 缺 project_root 时用会话 cwd，再缺才报错',
     fake.calls.push({ kind: 'create', projectRoot });
     return { ok: true, entryId: 'x' };
   };
-  fake.host.sessionCwd = () => 'D:/jin';
+  fake.host.sessionCwd = () => 'D:/demo';
   const result = await dispatchToolArgs(
     { action: 'create', label: 'l', command: 'echo hi' },
     fake.host,
   );
   assert.equal(result.ok, true);
-  assert.equal(fake.calls[0].projectRoot, 'D:/jin');
+  assert.equal(fake.calls[0].projectRoot, 'D:/demo');
   // 连会话 cwd 都没有 → 明确报错，不猜
   const noCwd = fakeHost(ENTRIES);
   noCwd.host.create = async () => ({ ok: true, entryId: 'x' });
@@ -1210,7 +1210,7 @@ await check('action=create 失败时把原因（含 hint）带回，不假装成
   const fake = fakeHost(ENTRIES);
   fake.host.create = async () => ({ ok: false, message: '工作目录不存在：D:/nope', hint: '填项目里已有的目录' });
   const result = await dispatchToolArgs(
-    { action: 'create', label: 'l', command: 'echo hi', project_root: 'D:/jin' },
+    { action: 'create', label: 'l', command: 'echo hi', project_root: 'D:/demo' },
     fake.host,
   );
   assert.equal(result.ok, false);
@@ -1221,7 +1221,7 @@ await check('action=create 失败时把原因（含 hint）带回，不假装成
 await check('宿主面没提供 create 时 action=create 明确拒绝（老测试替身不悄悄降级）', async () => {
   const fake = fakeHost(ENTRIES); // host.create 不存在
   const result = await dispatchToolArgs(
-    { action: 'create', label: 'l', command: 'echo hi', project_root: 'D:/jin' },
+    { action: 'create', label: 'l', command: 'echo hi', project_root: 'D:/demo' },
     fake.host,
   );
   assert.equal(result.ok, false);
@@ -1240,7 +1240,7 @@ await check('createToolEntry：把 manager 的 `entry` 映射成 entryId 并钉�
       return { ok: true, entry };
     },
   };
-  const result = await createToolEntry(okManager, 'D:/jin', { label: 'dev', command: 'npm run dev' });
+  const result = await createToolEntry(okManager, 'D:/demo', { label: 'dev', command: 'npm run dev' });
   assert.deepEqual(result, { ok: true, entryId: 'dev-server' });
   assert.deepEqual(calls.map((c) => c.kind), ['create', 'pin']);
   assert.deepEqual(calls[1], { kind: 'pin', entry: 'dev-server', override: { pinned: true } });
@@ -1248,10 +1248,10 @@ await check('createToolEntry：把 manager 的 `entry` 映射成 entryId 并钉�
 
 await check('createToolEntry：钉条失败不推翻"条目已建成"，把原因带回', async () => {
   const failPin = {
-    createTask: async () => ({ ok: true, entry: 'dev-server', projectRoot: 'D:/jin' }),
+    createTask: async () => ({ ok: true, entry: 'dev-server', projectRoot: 'D:/demo' }),
     setButtonOverride: async () => ({ ok: false, code: 'FS', message: '写不了本地覆盖文件' }),
   };
-  const result = await createToolEntry(failPin, 'D:/jin', { label: 'dev', command: 'npm run dev' });
+  const result = await createToolEntry(failPin, 'D:/demo', { label: 'dev', command: 'npm run dev' });
   assert.equal(result.ok, true);
   assert.equal(result.entryId, 'dev-server');
   assert.match(result.message, /钉到按钮条失败/);
@@ -1263,7 +1263,7 @@ await check('createToolEntry：manager 拒绝时原样带回（不钉条）', as
     createTask: async () => ({ ok: false, code: 'BAD', message: '缺命令' }),
     setButtonOverride: async () => { pinned = true; return { ok: true, entry: 'x' }; },
   };
-  const result = await createToolEntry(reject, 'D:/jin', { label: 'dev', command: ' ' });
+  const result = await createToolEntry(reject, 'D:/demo', { label: 'dev', command: ' ' });
   assert.equal(result.ok, false);
   assert.match(result.message, /缺命令/);
   assert.equal(pinned, false, '没建成就不该写 layout.json');
@@ -1271,10 +1271,10 @@ await check('createToolEntry：manager 拒绝时原样带回（不钉条）', as
 
 await check('createToolEntry：manager 返回 ok 但没给 id 时报错（不静默变成 undefined）', async () => {
   const noId = {
-    createTask: async () => ({ ok: true, projectRoot: 'D:/jin' }),
+    createTask: async () => ({ ok: true, projectRoot: 'D:/demo' }),
     setButtonOverride: async () => ({ ok: true }),
   };
-  const result = await createToolEntry(noId, 'D:/jin', { label: 'dev', command: 'npm run dev' });
+  const result = await createToolEntry(noId, 'D:/demo', { label: 'dev', command: 'npm run dev' });
   assert.equal(result.ok, false);
   assert.match(result.message, /没拿到它的 id/);
 });
@@ -1294,7 +1294,7 @@ await check('action=create 收 args 数组并原样传给 manager（不再被吞
       command: 'powershell',
       args: ['-NoProfile', '-Command', 'Get-ChildItem | Select-Object Name'],
       id: 'lock-probe',
-      project_root: 'D:/jin',
+      project_root: 'D:/demo',
     },
     fake.host,
   );
@@ -1310,7 +1310,7 @@ await check('action=create 的 args 不是字符串数组时报错，不发起�
   const fake = fakeHost(ENTRIES);
   fake.host.create = async () => ({ ok: true, entryId: 'x' });
   const result = await dispatchToolArgs(
-    { action: 'create', label: 'l', command: 'python', args: ['-c', 1], project_root: 'D:/jin' },
+    { action: 'create', label: 'l', command: 'python', args: ['-c', 1], project_root: 'D:/demo' },
     fake.host,
   );
   assert.equal(result.ok, false);
@@ -1323,7 +1323,7 @@ await check('action=create 的 args 不是字符串数组时报错，不发起�
 await check('认不出的参数直接报错（"字段被一口吞掉"的回归）', async () => {
   const fake = fakeHost(ENTRIES);
   const result = await dispatchToolArgs(
-    { action: 'run', entry_id: 'jin/web', arguments: ['-c', 'x'] },
+    { action: 'run', entry_id: 'demo/web', arguments: ['-c', 'x'] },
     fake.host,
   );
   assert.equal(result.ok, false);
@@ -1348,17 +1348,17 @@ await check('多个陌生参数一起点名报出来', async () => {
 await check('action=run 收 env 并传进 startRun（只影响这一次）', async () => {
   const fake = fakeHost(ENTRIES);
   const result = await dispatchToolArgs(
-    { action: 'run', entry_id: 'jin/web', env: { CTENO_HOME: 'D:/tmp/cteno', PORT: '5199' } },
+    { action: 'run', entry_id: 'demo/web', env: { APP_HOME: 'D:/tmp/app', PORT: '5199' } },
     fake.host,
   );
   assert.equal(result.ok, true);
   const run = fake.calls.find((call) => call.kind === 'run');
-  assert.deepEqual(run.env, { CTENO_HOME: 'D:/tmp/cteno', PORT: '5199' });
+  assert.deepEqual(run.env, { APP_HOME: 'D:/tmp/app', PORT: '5199' });
 });
 
 await check('action=run 不给 env 时不传这个字段（不污染清单语义）', async () => {
   const fake = fakeHost(ENTRIES);
-  await dispatchToolArgs({ action: 'run', entry_id: 'jin/web' }, fake.host);
+  await dispatchToolArgs({ action: 'run', entry_id: 'demo/web' }, fake.host);
   const run = fake.calls.find((call) => call.kind === 'run');
   assert.equal(run.env, undefined);
 });
@@ -1368,29 +1368,29 @@ await check('action=run 不给 env 时不传这个字段（不污染清单语义
 await check('action=list 列出全部条目、命令行与最近状态（不再是"文档说有、实现里没有"）', async () => {
   const host = {
     listEntries: () => [
-      { projectRoot: 'D:/jin', entryId: 'jin/web' },
-      { projectRoot: 'D:/jin', entryId: 'jin/desk' },
+      { projectRoot: 'D:/demo', entryId: 'demo/web' },
+      { projectRoot: 'D:/demo', entryId: 'demo/desk' },
     ],
     listProjects: () => [
       {
-        root: 'D:/jin',
-        name: 'jin',
+        root: 'D:/demo',
+        name: 'demo',
         entries: [
           {
-            id: 'jin/web',
+            id: 'demo/web',
             label: '画廊',
-            commandLine: 'python gallery.py --port 5180',
-            cwd: 'D:/jin/gallery',
+            commandLine: 'python server.py --port 5180',
+            cwd: 'D:/demo/server',
             isBackground: true,
             readyPattern: 'ready at (http://\\S+)',
           },
-          { id: 'jin/desk', label: '桌面', commandLine: 'npm run build', cwd: 'D:/jin', isBackground: false },
+          { id: 'demo/desk', label: '桌面', commandLine: 'npm run build', cwd: 'D:/demo', isBackground: false },
         ],
       },
     ],
     listRuns: () => [
-      { runId: 'run-old', entryId: 'jin/web', projectRoot: 'D:/jin', status: 'exited', startedAt: 1 },
-      { runId: 'run-new', entryId: 'jin/web', projectRoot: 'D:/jin', status: 'running', startedAt: 5 },
+      { runId: 'run-old', entryId: 'demo/web', projectRoot: 'D:/demo', status: 'exited', startedAt: 1 },
+      { runId: 'run-new', entryId: 'demo/web', projectRoot: 'D:/demo', status: 'running', startedAt: 5 },
     ],
     run: async () => ({ ok: false, message: 'n/a' }),
     stop: async () => ({ ok: false, message: 'n/a' }),
@@ -1399,24 +1399,24 @@ await check('action=list 列出全部条目、命令行与最近状态（不再�
   const result = await dispatchToolArgs({ action: 'list' }, host);
   assert.equal(result.ok, true);
   assert.equal(result.entries.length, 2);
-  const web = result.entries.find((entry) => entry.entry_id === 'jin/web');
-  assert.equal(web.command_line, 'python gallery.py --port 5180');
+  const web = result.entries.find((entry) => entry.entry_id === 'demo/web');
+  assert.equal(web.command_line, 'python server.py --port 5180');
   assert.equal(web.is_background, true);
   assert.equal(web.ready_pattern, 'ready at (http://\\S+)');
   assert.equal(web.status, 'running', '取最近一次 run 的状态');
   assert.equal(web.run_id, 'run-new');
   // 模型看到的那段文字要真的有内容
   const text = renderToolResult(result);
-  assert.match(text, /jin\/web/);
-  assert.match(text, /python gallery\.py/);
+  assert.match(text, /demo\/web/);
+  assert.match(text, /python server\.py/);
   assert.match(text, /🔁/);
 });
 
 await check('action=validate 把清单告警当重点报出来（手改 JSON 写错的唯一线索）', async () => {
   const host = {
-    listEntries: () => [{ projectRoot: 'D:/jin', entryId: 'a' }],
+    listEntries: () => [{ projectRoot: 'D:/demo', entryId: 'a' }],
     listProjects: () => [
-      { root: 'D:/jin', name: 'jin', entries: [{ id: 'a', label: 'A', commandLine: 'node a.js', cwd: 'D:/jin', isBackground: false }] },
+      { root: 'D:/demo', name: 'demo', entries: [{ id: 'a', label: 'A', commandLine: 'node a.js', cwd: 'D:/demo', isBackground: false }] },
     ],
     listWarnings: () => ['buttons[] 指向不存在的条目「ghost」，已跳过'],
     run: async () => ({ ok: false, message: 'n/a' }),
@@ -1449,14 +1449,14 @@ await check('action=list 支持 project_root 限定范围', async () => {
   const host = {
     listEntries: () => [],
     listProjects: () => [
-      { root: 'D:/jin', name: 'jin', entries: [{ id: 'jw', label: 'W', commandLine: 'x', cwd: 'D:/jin', isBackground: false }] },
+      { root: 'D:/demo', name: 'demo', entries: [{ id: 'jw', label: 'W', commandLine: 'x', cwd: 'D:/demo', isBackground: false }] },
       { root: 'D:/other', name: 'other', entries: [{ id: 'ow', label: 'O', commandLine: 'y', cwd: 'D:/other', isBackground: false }] },
     ],
     run: async () => ({ ok: false, message: 'n/a' }),
     stop: async () => ({ ok: false, message: 'n/a' }),
     rerun: async () => ({ ok: false, message: 'n/a' }),
   };
-  const result = await dispatchToolArgs({ action: 'list', project_root: 'D:/jin' }, host);
+  const result = await dispatchToolArgs({ action: 'list', project_root: 'D:/demo' }, host);
   assert.equal(result.entries.length, 1);
   assert.equal(result.entries[0].entry_id, 'jw');
 });
@@ -1466,7 +1466,7 @@ await check('action=list 在没有 listProjects 的精简宿主上退回 listEnt
   const result = await dispatchToolArgs({ action: 'list' }, fake.host);
   assert.equal(result.ok, true);
   assert.equal(result.entries.length, ENTRIES.length);
-  assert.equal(result.entries[0].entry_id, 'jin/web');
+  assert.equal(result.entries[0].entry_id, 'demo/web');
 });
 
 await check('action=list 一条都没有时说清怎么建，不空着', async () => {
@@ -1488,7 +1488,7 @@ await check('action=logs 带回 log_file 与读进度；offset 读出正文那�
     rerun: async () => ({ ok: false, message: 'n/a' }),
     getRun: (runId) => ({
       runId,
-      entryId: 'jin/web',
+      entryId: 'demo/web',
       status: 'exited',
       exitCode: 1,
       tail: ['last line only'],
@@ -1529,7 +1529,7 @@ await check('action=logs 读不到全文日志时不假装有：留下说明、�
     run: async () => ({ ok: false, message: 'n/a' }),
     stop: async () => ({ ok: false, message: 'n/a' }),
     rerun: async () => ({ ok: false, message: 'n/a' }),
-    getRun: (runId) => ({ runId, entryId: 'jin/web', status: 'exited', exitCode: 1, tail: ['boom'] }),
+    getRun: (runId) => ({ runId, entryId: 'demo/web', status: 'exited', exitCode: 1, tail: ['boom'] }),
     readLog: async () => ({ ok: false, message: '读不了全文日志（不存在）' }),
   };
   const result = await dispatchToolArgs({ action: 'logs', run_id: 'run-1' }, host);
@@ -1544,17 +1544,17 @@ await check('renderToolResult：run 的成功结果带 run_id、命令行与 cwd
   const text = renderToolResult({
     ok: true,
     action: 'run',
-    entry_id: 'jin/web',
-    label: 'gallery',
+    entry_id: 'demo/web',
+    label: 'server',
     run_id: 'run-abc',
     status: 'running',
-    project_root: 'D:/jin',
+    project_root: 'D:/demo',
     command_line: 'pnpm vite',
-    cwd: 'D:/jin/gallery',
+    cwd: 'D:/demo/server',
   });
   assert.match(text, /run_id: run-abc/);
   assert.match(text, /\$ pnpm vite/);
-  assert.match(text, /cwd: D:\/jin\/gallery/);
+  assert.match(text, /cwd: D:\/demo\/server/);
   assert.match(text, /action=logs/);
 });
 
@@ -1564,8 +1564,8 @@ await check('renderToolResult：create 明说"只写清单、未启动"，不再
     action: 'create',
     entry_id: 'dev-server',
     label: 'dev server',
-    project_root: 'D:/jin',
-    message: '已写进 D:/jin 的 .dsh/run-deck/run.json',
+    project_root: 'D:/demo',
+    message: '已写进 D:/demo 的 .dsh/run-deck/run.json',
   });
   assert.match(text, /已创建「dev server」/);
   assert.match(text, /未启动/);
@@ -1576,7 +1576,7 @@ await check('renderToolResult：logs 带退出码与输出正文', () => {
   const text = renderToolResult({
     ok: true,
     action: 'logs',
-    entry_id: 'jin/web',
+    entry_id: 'demo/web',
     run_id: 'run-abc',
     status: 'exited',
     exit_code: 1,
@@ -1591,7 +1591,7 @@ await check('renderToolResult：logs 带退出码与输出正文', () => {
 await check('action=run 带 project_root：只在那个项目的清单里找（别的目录的对照条目也能跑）', async () => {
   const calls = [];
   const host = {
-    listEntries: () => [{ projectRoot: 'D:/jin', entryId: 'jin/web' }],
+    listEntries: () => [{ projectRoot: 'D:/demo', entryId: 'demo/web' }],
     findEntry: async (projectRoot, entryId) => {
       calls.push({ kind: 'findEntry', projectRoot, entryId });
       return projectRoot === 'D:/probe' && entryId === 'probe/x'
@@ -1618,11 +1618,11 @@ await check('action=run 带 project_root：只在那个项目的清单里找（�
 });
 
 await check('action=run 的未知 id：提示"entry id 只属于某个项目"并让用 project_root', async () => {
-  const fake = fakeHost([{ projectRoot: 'D:/jin', entryId: 'jin/web' }]);
+  const fake = fakeHost([{ projectRoot: 'D:/demo', entryId: 'demo/web' }]);
   const result = await dispatchToolArgs({ action: 'run', entry_id: 'probe/x' }, fake.host);
   assert.equal(result.ok, false);
   assert.match(result.message, /project_root/);
-  assert.match(result.message, /jin\/web/);
+  assert.match(result.message, /demo\/web/);
 });
 
 await check('action=run 带 wait_ms：等进程落地后再返回，退出码与输出一起给', async () => {
@@ -1631,11 +1631,11 @@ await check('action=run 带 wait_ms：等进程落地后再返回，退出码与
   fake.host.getRun = () => {
     reads += 1;
     return reads === 1
-      ? { runId: 'run-1', entryId: 'jin/web', status: 'running', tail: [] }
-      : { runId: 'run-1', entryId: 'jin/web', status: 'exited', exitCode: 1, signal: null, tail: ['Error: port 5180 taken'] };
+      ? { runId: 'run-1', entryId: 'demo/web', status: 'running', tail: [] }
+      : { runId: 'run-1', entryId: 'demo/web', status: 'exited', exitCode: 1, signal: null, tail: ['Error: port 5180 taken'] };
   };
   const result = await dispatchToolArgs(
-    { action: 'run', entry_id: 'jin/web', wait_ms: 50 },
+    { action: 'run', entry_id: 'demo/web', wait_ms: 50 },
     fake.host,
   );
   assert.equal(result.ok, true);
@@ -1650,7 +1650,7 @@ await check('action=logs 按 run_id 读最近输出；没有输出时也如实�
   const fake = fakeHost(ENTRIES);
   fake.host.getRun = (runId) =>
     runId === 'run-1'
-      ? { runId, entryId: 'jin/web', label: 'gallery', status: 'exited', exitCode: 1, signal: null, tail: ['boom'] }
+      ? { runId, entryId: 'demo/web', label: 'server', status: 'exited', exitCode: 1, signal: null, tail: ['boom'] }
       : undefined;
   const result = await dispatchToolArgs({ action: 'logs', run_id: 'run-1' }, fake.host);
   assert.equal(result.ok, true);
@@ -1667,15 +1667,15 @@ await check('action=logs 按 run_id 读最近输出；没有输出时也如实�
 await check('action=logs 按 entry_id 取最近一次运行（status 说清"还没跑过"）', async () => {
   const fake = fakeHost(ENTRIES);
   fake.host.listRuns = () => [
-    { runId: 'run-old', entryId: 'jin/web', status: 'exited', startedAt: 1, tail: ['old'] },
-    { runId: 'run-new', entryId: 'jin/web', status: 'exited', startedAt: 2, tail: ['new'] },
+    { runId: 'run-old', entryId: 'demo/web', status: 'exited', startedAt: 1, tail: ['old'] },
+    { runId: 'run-new', entryId: 'demo/web', status: 'exited', startedAt: 2, tail: ['new'] },
   ];
-  const result = await dispatchToolArgs({ action: 'logs', entry_id: 'jin/web' }, fake.host);
+  const result = await dispatchToolArgs({ action: 'logs', entry_id: 'demo/web' }, fake.host);
   assert.equal(result.ok, true);
   assert.equal(result.run_id, 'run-new');
   assert.equal(result.output, 'new');
 
-  const none = await dispatchToolArgs({ action: 'logs', entry_id: 'jin/desktop' }, fake.host);
+  const none = await dispatchToolArgs({ action: 'logs', entry_id: 'demo/desktop' }, fake.host);
   assert.equal(none.ok, false);
   assert.match(none.message, /还没有运行记录/);
 });
@@ -3351,14 +3351,14 @@ await check('sessionCwd 从 host 会话存储的 header.cwd 解析出工作目�
   const { RunDeckManager } = await import(new URL('../lib/manager.js', import.meta.url));
   const manager = new RunDeckManager({
     ctx: fakeSessionCtx({
-      get: (id) => (id === 's1' ? { id: 's1', header: { cwd: 'D:/Flora/ProgramProjects/jin' } } : undefined),
+      get: (id) => (id === 's1' ? { id: 's1', header: { cwd: 'D:/work/demo' } } : undefined),
     }),
     version: '0.0.0',
     config: () => ({ dataDir: '', configPath: '' }),
     configSource: () => 'defaults',
     log: () => {},
   });
-  assert.equal(manager.sessionCwd('s1'), 'D:/Flora/ProgramProjects/jin');
+  assert.equal(manager.sessionCwd('s1'), 'D:/work/demo');
   assert.equal(manager.sessionCwd('  '), null);
   assert.equal(manager.sessionCwd('不存在'), null);
 });
@@ -3386,8 +3386,8 @@ await check('空闲会话不在内存存储里时，sessionCwdAsync 退到会话
       calls.list += 1;
       return {
         items: [
-          { sessionId: 'idle-1', agentAvailable: false, cwd: 'D:/Flora/ProgramProjects/jin' },
-          { sessionId: 'idle-2', agentAvailable: true, cwd: 'D:/Flora/ProgramProjects/Ceola' },
+          { sessionId: 'idle-1', agentAvailable: false, cwd: 'D:/work/demo' },
+          { sessionId: 'idle-2', agentAvailable: true, cwd: 'D:/work/Sample' },
           { sessionId: 'idle-3', agentAvailable: false }, // 没有 cwd 的条目
         ],
       };
@@ -3405,11 +3405,11 @@ await check('空闲会话不在内存存储里时，sessionCwdAsync 退到会话
     configSource: () => 'defaults',
     log: () => {},
   });
-  assert.equal(await manager.sessionCwdAsync('idle-1'), 'D:/Flora/ProgramProjects/jin');
-  assert.equal(await manager.sessionCwdAsync('idle-2'), 'D:/Flora/ProgramProjects/Ceola');
+  assert.equal(await manager.sessionCwdAsync('idle-1'), 'D:/work/demo');
+  assert.equal(await manager.sessionCwdAsync('idle-2'), 'D:/work/Sample');
   assert.equal(calls.list, 2);
   // 同一个会话再来一次：走缓存，不再读目录
-  assert.equal(await manager.sessionCwdAsync('idle-1'), 'D:/Flora/ProgramProjects/jin');
+  assert.equal(await manager.sessionCwdAsync('idle-1'), 'D:/work/demo');
   assert.equal(calls.list, 2);
   // 目录里找不到的会话：不猜（既不编一个 cwd，也不抛错）
   assert.equal(await manager.sessionCwdAsync('idle-9'), null);
@@ -3428,7 +3428,7 @@ await check('目录 list 里没有 cwd 时退到 inspect，且取 meta.cwd 而�
     inspect: async (id) => {
       inspected += 1;
       // 事件流里也可能出现 cwd（工具调用），它**不是**这条会话的工作目录
-      return { meta: { id, cwd: 'D:/Flora/ProgramProjects/tailtale' }, events: [{ cwd: 'D:/elsewhere' }] };
+      return { meta: { id, cwd: 'D:/work/scratch' }, events: [{ cwd: 'D:/elsewhere' }] };
     },
   };
   const manager = new RunDeckManager({
@@ -3438,10 +3438,10 @@ await check('目录 list 里没有 cwd 时退到 inspect，且取 meta.cwd 而�
     configSource: () => 'defaults',
     log: () => {},
   });
-  assert.equal(await manager.sessionCwdAsync('s9'), 'D:/Flora/ProgramProjects/tailtale');
+  assert.equal(await manager.sessionCwdAsync('s9'), 'D:/work/scratch');
   assert.equal(inspected, 1);
   // 第二次从缓存拿，不再调 inspect（inspect 会把整条会话日志读进来，必须只走一次）
-  assert.equal(await manager.sessionCwdAsync('s9'), 'D:/Flora/ProgramProjects/tailtale');
+  assert.equal(await manager.sessionCwdAsync('s9'), 'D:/work/scratch');
   assert.equal(inspected, 1);
 });
 
@@ -3477,7 +3477,7 @@ await check('cwd 的来路与"没解析出来"各打一行日志（重启后为�
   const { RunDeckManager } = await import(new URL('../lib/manager.js', import.meta.url));
   const lines = [];
   const controller = {
-    list: async () => ({ items: [{ sessionId: 'idle-1', cwd: 'D:/Flora/ProgramProjects/jin' }] }),
+    list: async () => ({ items: [{ sessionId: 'idle-1', cwd: 'D:/work/demo' }] }),
   };
   const manager = new RunDeckManager({
     ctx: fakeCatalogCtx({
@@ -3491,7 +3491,7 @@ await check('cwd 的来路与"没解析出来"各打一行日志（重启后为�
   });
   assert.equal(await manager.sessionCwdAsync('s1'), 'D:/live');
   assert.ok(lines.some((line) => line.includes('内存会话存储') && line.includes('D:/live')));
-  assert.equal(await manager.sessionCwdAsync('idle-1'), 'D:/Flora/ProgramProjects/jin');
+  assert.equal(await manager.sessionCwdAsync('idle-1'), 'D:/work/demo');
   assert.ok(lines.some((line) => line.includes('会话目录 sessionController.list')));
   // 同一个会话只打一行（不会被 2.5 秒的轮询刷屏）
   const before = lines.length;
@@ -3560,7 +3560,7 @@ await check('项目先被加载、清单后写出来：下一轮 ensureProject �
   assert.deepEqual(manager.state(dir).buttons, []);
 
   // 之后手写清单。以前 manifestChanged 对 configFile===undefined 直接返回 false，
-  // 于是要重启 DSH 才能看见按钮（QJin 加 gallery 时就是这么被绊住的）。
+  // 于是要重启 DSH 才能看见按钮（Other 加 server 时就是这么被绊住的）。
   mkdirSync(join(dir, '.dsh', 'run-deck'), { recursive: true });
   writeFileSync(join(dir, '.dsh', 'run-deck', 'run.json'), JSON.stringify(MANIFEST_3), 'utf8');
   assert.equal(await manager.ensureProject(dir), true);
@@ -3821,7 +3821,7 @@ await check('reconcileRuns：前台进程组还在（拿得到 id）时绝不动
 });
 
 await check('已结束的 run 记录只留最近若干条，其余从内存里丢掉（界面不该堆出一屏"进行中"）', async () => {
-  // 用户报的现象：⚙ 面板的「进行中的运行」列着一串 `Cteno · debug · exited · exit 0`，
+  // 用户报的现象：⚙ 面板的「进行中的运行」列着一串 `App · debug · exited · exit 0`，
   // 明明早就不在跑了。病根不止界面那一处——`runs` 这个 Map 只增不删，
   // 每点一次按钮就多一条记录，`/state` 每 2.5 秒把它们全部推给界面。
   const manifest = {
@@ -3881,17 +3881,17 @@ await check('单次运行的 env 叠在 options.env 之上（不写回清单，�
   const result = await manager.startRun({
     projectRoot: root,
     entryId: 'web',
-    env: { PORT: '5199', CTENO_HOME: 'D:/tmp/cteno' },
+    env: { PORT: '5199', APP_HOME: 'D:/tmp/app' },
   });
   assert.equal(result.ok, true);
   const env = runtime.calls.spawn[0].env;
   assert.equal(env.PORT, '5199', '本次运行的 env 优先级更高');
   assert.equal(env.FROM_MANIFEST, 'yes', '清单里的其它键仍然生效');
-  assert.equal(env.CTENO_HOME, 'D:/tmp/cteno');
+  assert.equal(env.APP_HOME, 'D:/tmp/app');
   // 清单没被改写
   const entry = manager.findEntry(root, 'web');
   assert.equal(entry?.raw?.options?.env?.PORT, '5180');
-  assert.equal(entry?.raw?.options?.env?.CTENO_HOME, undefined);
+  assert.equal(entry?.raw?.options?.env?.APP_HOME, undefined);
 });
 
 await check('全文日志：run 的输出落到 <dataDir>/logs/<runId>.log，可按 offset 读', async () => {
@@ -4139,12 +4139,12 @@ await check('输出轮询：就绪 pattern → ready + 打开地址 + onReady �
           background: {
             activeOnStart: true,
             beginsPattern: '·',
-            endsPattern: 'built gallery served at (http\\S+)',
+            endsPattern: 'built server served at (http\\S+)',
           },
         },
         serverReadyAction: {
           action: 'openExternally',
-          pattern: 'built gallery served at (http\\S+)',
+          pattern: 'built server served at (http\\S+)',
           uriFormat: '%s',
         },
       },
@@ -4167,7 +4167,7 @@ await check('输出轮询：就绪 pattern → ready + 打开地址 + onReady �
   manager.pollOnce(started.runId);
   const desk = manager.state().runs.find((run) => run.runId === started.runId);
   assert.equal(desk.status, 'ready');
-  // desk 的 endsPattern 第 1 组是 exe 路径（jin/desktop 就是这样），不是 URL
+  // desk 的 endsPattern 第 1 组是 exe 路径（demo/desktop 就是这样），不是 URL
   assert.equal(desk.ready.url, 'app.exe');
   // 最近几行输出留在记录里（面板要说清"脚本自己为什么没起来"）
   assert.deepEqual(desk.tail, ['· 启动', '✓ starting the desktop shell: app.exe']);
@@ -4198,7 +4198,7 @@ await check('输出轮询：就绪 pattern → ready + 打开地址 + onReady �
   // 再接一步：build 的 poller 读到它的就绪行 → serverReadyAction 打开地址
   const buildRun = manager.state().runs.find((run) => run.entryId === 'build');
   assert.ok(buildRun !== undefined);
-  runtime.feed('· build\r\nbuilt gallery served at http://127.0.0.1:5300/\r\n');
+  runtime.feed('· build\r\nbuilt server served at http://127.0.0.1:5300/\r\n');
   manager.pollOnce(buildRun.runId);
   const buildAfter = manager.state().runs.find((run) => run.entryId === 'build');
   assert.equal(buildAfter.status, 'ready');
@@ -4487,7 +4487,7 @@ await check('/api/run 收 inputValues 并透传（startRun 的缺值拒绝原样
 });
 
 await check('cwd 不存在：起跑当场失败并给可读原因，不留一条"假 exited"记录', async () => {
-  // 真实事故（qjin 的 Gallery）：清单写的是 Windows 构建目录，Linux 上不存在。
+  // 真实事故（other 的 Server）：清单写的是 Windows 构建目录，Linux 上不存在。
   // spawnTerminal 仍会给句柄，失败要到 handle.done 被拒绝才浮现，记录里只剩 exit=null
   // ——界面上就是"点了一下什么都没发生"。
   const missingCwd = join(tmpdir(), 'run-deck-missing-cwd-xyz');

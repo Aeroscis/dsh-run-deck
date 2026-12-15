@@ -238,7 +238,7 @@ dsh plugin --profile <profile> add D:/path/to/dsh-run-deck
 /run-deck help            帮助
 ```
 
-`id` 里可以带 `/`（例如 `jin/web`）。`label` 只在唯一时接受，重名会提示改用 `id`。
+`id` 里可以带 `/`（例如 `demo/web`）。`label` 只在唯一时接受，重名会提示改用 `id`。
 
 模型侧有一个 `run-deck` 工具，与面板、命令走同一套逻辑：
 
@@ -370,9 +370,6 @@ dsh plugin --profile <profile> add D:/path/to/dsh-run-deck
 | 输出卡里没有内容 | 悬浮卡只对**正在跑**的条目出现；已退出的一次性命令保留末次输出，长驻条目退出后自动收起 |
 | 报「'xxx' 不是内部或外部命令」，但双击同一个脚本能跑 | 0.1.5 在中文 Windows 上会这样：临时脚本按 UTF-8 写、`cmd` 按 936 读，中文路径变成乱码。用含 `chcp 65001` 修复的版本（0.1.5 之后的构建）即可 |
 
-更多诊断细节（日志逐行的含义、几何量测、层叠问题）见
-[`docs/DESIGN.md`](docs/DESIGN.md)——内部设计文档，与使用无关。
-
 ## 开发
 
 ```powershell
@@ -381,8 +378,7 @@ npm run check      # 类型检查 + 构建 + 发布形态自检 + 两半快速�
 npm run compat     # 比对宿主接口与 dsh-baseline.json 里记录的参照版本
 ```
 
-实现细节、为什么走 PTY 而不是后台任务、被否决的方案、测试与发版流程，都在
-[`docs/DESIGN.md`](docs/DESIGN.md)。版本变更见 [`CHANGELOG.md`](CHANGELOG.md)。
+版本变更见 [`CHANGELOG.md`](CHANGELOG.md)。
 
 ## 分支与发版
 

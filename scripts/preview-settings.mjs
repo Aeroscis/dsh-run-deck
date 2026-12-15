@@ -79,9 +79,9 @@ function toHtml(node) {
 
 const barProps = {
   buttons: [],
-  // ⚙ 是工作区级：这里只有本工作区（cteno）的记录。跨工作区的那条在右边。
+  // ⚙ 是工作区级：这里只有本工作区（app）的记录。跨工作区的那条在右边。
   runs: [
-    { runId: 'r1', projectRoot: 'D:/Flora/ProgramProjects/cteno', entryId: 'debug', label: 'Cteno · debug', status: 'running', startedAt: 2 },
+    { runId: 'r1', projectRoot: 'D:/work/app', entryId: 'debug', label: 'App · debug', status: 'running', startedAt: 2 },
   ],
   density: 'full',
   runtime,
@@ -100,8 +100,8 @@ const barProps = {
   editingEntry: null,
   onClosePanel: () => {},
   entries: [],
-  projectRoot: 'D:/Flora/ProgramProjects/cteno',
-  configFile: 'D:/Flora/ProgramProjects/cteno/.dsh/run-deck/run.json',
+  projectRoot: 'D:/work/app',
+  configFile: 'D:/work/app/.dsh/run-deck/run.json',
   warnings: [],
   onReorder: async () => {},
   onPin: async () => {},
@@ -118,15 +118,15 @@ const barProps = {
 const globalState = {
   ok: true,
   pluginVersion: '0.1.6',
-  dataDir: 'C:/Users/Aeroscis/.dsh/plugin-data/dsh-run-deck',
+  dataDir: 'C:/Users/you/.dsh/plugin-data/dsh-run-deck',
   configSource: 'defaults',
   projects: [
-    { root: 'D:/Flora/ProgramProjects/cteno', name: 'cteno', entries: [{ id: 'debug' }], warnings: [] },
-    { root: 'D:/Flora/ProgramProjects/piscellum', name: 'piscellum', entries: [{ id: 'client' }, { id: 'launch' }], warnings: [] },
+    { root: 'D:/work/app', name: 'app', entries: [{ id: 'debug' }], warnings: [] },
+    { root: 'D:/work/sandbox', name: 'sandbox', entries: [{ id: 'client' }, { id: 'launch' }], warnings: [] },
   ],
   runs: [
-    { runId: 'r1', projectRoot: 'D:/Flora/ProgramProjects/cteno', entryId: 'debug', label: 'Cteno · debug', status: 'running', startedAt: 2 },
-    { runId: 'r2', projectRoot: 'D:/Flora/ProgramProjects/piscellum', entryId: 'client', label: '启动客户端', status: 'exited', startedAt: 1, exitCode: 0 },
+    { runId: 'r1', projectRoot: 'D:/work/app', entryId: 'debug', label: 'App · debug', status: 'running', startedAt: 2 },
+    { runId: 'r2', projectRoot: 'D:/work/sandbox', entryId: 'client', label: '启动客户端', status: 'exited', startedAt: 1, exitCode: 0 },
   ],
   projectRuns: [],
   buttons: [],

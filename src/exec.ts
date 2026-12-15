@@ -353,7 +353,7 @@ export async function killRunTerminal(handle: DshSubprocessTerminalHandle): Prom
 
 /**
  * ConPTY 的输出里带 ANSI 转义（颜色、光标、清行）。就绪 pattern 是按**文本**写的
- * （`gallery ready at (http://\S+)`），不剥掉转义就会因为中间的 `\x1b[…m` 匹配不上。
+ * （`server ready at (http://\S+)`），不剥掉转义就会因为中间的 `\x1b[…m` 匹配不上。
  */
 const ANSI_PATTERN =
   // eslint-disable-next-line no-control-regex
@@ -494,7 +494,7 @@ export function tapRunTerminal(
  *
  * 与端口探测的分工：**pattern 为主，端口只做兜底**。原因（需求里定死的）：
  * 光探端口区分不了"我们起来了"和"端口被别的进程占了"，会给出假绿点。
- * 脚本自己会判断端口上是不是我们的服务（jin 的 is_our_gallery），
+ * 脚本自己会判断端口上是不是我们的服务（demo 的 is_our_server），
  * 所以它打出来的 stdout 才是权威信号。
  */
 export interface ReadyMatch {
