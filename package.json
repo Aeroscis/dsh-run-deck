@@ -19,8 +19,6 @@
     "scripts",
     "locale/*.json",
     "icon.svg",
-    "docs/DESIGN.md",
-    "docs/blocker-findings.md",
     "cordis.patch.yml",
     "tsconfig.json",
     "tsconfig.client.json",

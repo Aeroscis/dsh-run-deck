@@ -293,7 +293,7 @@ function resolveEntryFields(
     }));
 
   return {
-    // label 也走变量展开：配置里写 "Ceola · desktop (${input:mode})" 时，
+    // label 也走变量展开：配置里写 "Sample · desktop (${input:mode})" 时，
     // 界面与浮动按钮该显示展开后的值，而不是把模板原样端给人。
     // （args / command / cwd 一向是展开的，label 不展开会显得不一致。）
     label: expandVariables(entry.label, context),

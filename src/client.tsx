@@ -927,7 +927,7 @@ function rememberOpened(key: string): void {
 /**
  * 打开一个就绪地址（只接受 http/https）。@returns 是否真的交给浏览器。
  *
- * 同一个 `runId|url` 只处理一次——**跳过也要记住**：像 `jin · desktop` 那种
+ * 同一个 `runId|url` 只处理一次——**跳过也要记住**：像 `demo · desktop` 那种
  * 就绪组是 exe 路径的条目，每次刷新页面都会再"决定不打开"一次，日志里就会反复
  * 出现 `open-url … opened:false`，看起来像失败。记一次就够，理由是给日志看的。
  */
@@ -3854,8 +3854,8 @@ function sameProjectPath(left: string, right: string): boolean {
  * 一个项目根目录 → 人认得的名字（取最后一段）。
  *
  * ⚙ 面板列的是**全部** run 记录，跨项目；只写 `debug` 分不清是哪个工作区的
- * `debug`，所以每行都要带上项目名。`D:\Flora\ProgramProjects\cteno` 与
- * `D:/Flora/ProgramProjects/cteno` 都要能得出 `cteno`。
+ * `debug`，所以每行都要带上项目名。`D:\work\app` 与
+ * `D:/work/app` 都要能得出 `app`。
  */
 function projectNameOf(projectRoot: string): string {
   const trimmed = projectRoot.replace(/[\\/]+$/u, '');

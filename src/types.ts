@@ -356,7 +356,7 @@ export interface RunRecord {
    * 这条 run 就绪后**接力**起的下一条 entry（manifest 里的 `onReady`）。
    *
    * 记下来是为了让这件事在界面上看得见：`onReady` 是"点一个按钮，却跑起来两条"
-   * ——实测使用者会把它当成故障（"点 jin · desktop，jin · web 怎么也起来了"）。
+   * ——实测使用者会把它当成故障（"点 demo · desktop，demo · web 怎么也起来了"）。
    * 它确实是 manifest 里写的行为，但界面必须说出来，而不是只躺在宿主日志里。
    */
   chainedTo?: string;
@@ -526,7 +526,7 @@ export interface StartRunRequest {
   /**
    * 本次运行临时叠加的环境变量（与 `options.env` 同一个合并语义，优先级更高）。
    *
-   * 只影响这一次运行，**不写进清单**：`CTENO_HOME=<临时目录>`、`PORT=5199` 这类
+   * 只影响这一次运行，**不写进清单**：`APP_HOME=<临时目录>`、`PORT=5199` 这类
    * "换一下看看"的值不该被固化到项目文件里。要给所有运行都带上，写清单的 `options.env`。
    */
   env?: Record<string, string>;

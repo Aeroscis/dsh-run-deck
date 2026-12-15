@@ -204,7 +204,7 @@ export function createRunDeckCommand(deps: CommandDeps): DshCommandDefinition {
     if (query.trim().length === 0) {
       return { kind: 'error', text: '用法：/run-deck run <id>（先用 /run-deck list 看有哪些 id）' };
     }
-    // id 里可能带 `/`（例如 `jin/web`），所以按**完整 id** 找，不再切分。
+    // id 里可能带 `/`（例如 `demo/web`），所以按**完整 id** 找，不再切分。
     const projectRoot = findProject(query);
     if (projectRoot === undefined) {
       return {
@@ -310,7 +310,7 @@ export function createRunDeckCommand(deps: CommandDeps): DshCommandDefinition {
       '每条 run 的全文输出在 <pluginDataDir>/logs/<runId>.log。',
       '',
       '执行走终端（subprocess 的 PTY），因为 job 派生的进程收不到 Ctrl+C/Ctrl+Break——',
-      '进程树清理挂在那两个信号上。详见 docs/blocker-findings.md。',
+      '进程树清理挂在那两个信号上。',
     ].join('\n');
   }
 }

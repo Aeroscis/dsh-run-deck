@@ -79,7 +79,7 @@ export const PARAMETERS = {
   entry_id: {
     type: 'string',
     description:
-      'Entry id from a project manifest (e.g. "jin/web"). Required for action=run; optional for action=logs '
+      'Entry id from a project manifest (e.g. "demo/web"). Required for action=run; optional for action=logs '
       + '(logs then shows that entry’s latest run).',
   },
   input_values: {
@@ -98,7 +98,7 @@ export const PARAMETERS = {
     type: 'object',
     additionalProperties: true,
     description:
-      'Extra environment variables for THIS run only (action=run), e.g. {"CTENO_HOME":"D:/tmp/cteno","PORT":"5199"}. '
+      'Extra environment variables for THIS run only (action=run), e.g. {"APP_HOME":"D:/tmp/app","PORT":"5199"}. '
       + 'Merged over the manifest’s options.env, never written back to the manifest.',
   },
   run_id: {

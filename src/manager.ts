@@ -154,7 +154,7 @@ const TAIL_LINES = 200;
  *
  * 记录里带着最多 200 行输出尾巴，而 `/state` 每 2.5 秒把**全部**记录一起推给界面。
  * 早先这个 Map 只增不删，于是点几次按钮就留几条：界面上 ⚙ 的「进行中的运行」越堆越多
- * （实测 5 条同名的 `Cteno · debug · exited`，被当成"明明没在跑却还显示在跑"），
+ * （实测 5 条同名的 `App · debug · exited`，被当成"明明没在跑却还显示在跑"），
  * 每轮轮询的响应体也跟着长。留最近这么几条足够回答"刚才那条怎么样"；
  * 更早的全文日志仍在 `<dataDir>/logs/` 下，只是不能再按 runId 查了。
  */
@@ -1394,7 +1394,7 @@ export class RunDeckManager {
       const owner = this.runs.get(runId)?.ownerSessionId;
       // 先记进 run：界面要能说出"这一条点了之后还接力起了谁"。
       // 否则"点一个按钮却跑起来两条"看起来就是故障（实测被当成故障问过：
-      // "点 jin · desktop，jin · web 怎么也起来了"——其实是 manifest 里的 onReady）。
+      // "点 demo · desktop，demo · web 怎么也起来了"——其实是 manifest 里的 onReady）。
       const current = this.runs.get(runId);
       if (current !== undefined) this.runs.set(runId, { ...current, chainedTo: target.id });
       this.deps.log('info', `onReady 接力：${target.label}`);
