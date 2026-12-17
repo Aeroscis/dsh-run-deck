@@ -43,7 +43,7 @@ check('lib/index.js 导出 apply（宿主挂载入口）', () => {
 });
 
 check('name 与包名对应（宿主按它当插件身份）', () => {
-  // 导出的是短名 'dsh-run-deck'，包名是 '@aeroscis/dsh-run-deck'。
+  // 导出值、package.json 的 name 与 cordis.patch.yml 的行 name 都是 'dsh-run-deck'；
   // 宿主侧实际按 package.json 的 name 装载；这里核的是导出值稳定、且与
   // cordis.patch.yml 的行 id 一致（那一行才是宿主真正认的身份）。
   assert.equal(host.name, 'dsh-run-deck');
