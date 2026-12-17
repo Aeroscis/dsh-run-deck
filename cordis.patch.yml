@@ -10,10 +10,10 @@
 #
 #   - insert:
 #       - id: dsh-run-deck
-#         name: '@aeroscis/dsh-run-deck'
+#         name: 'dsh-run-deck'
 #         config:
 #           configPath: ''            # 项目根目录清单，留空 = <pluginDataDir>/run.json
 #
 - insert:
     - id: dsh-run-deck
-      name: '@aeroscis/dsh-run-deck'
+      name: 'dsh-run-deck'

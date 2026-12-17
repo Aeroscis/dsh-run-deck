@@ -2,7 +2,16 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [SemVer](https://semver.org/lang/zh-CN/) 规范。
 
-发布渠道：npm [`@aeroscis/dsh-run-deck`](https://www.npmjs.com/package/@aeroscis/dsh-run-deck) · 源码 <https://github.com/Aeroscis/dsh-run-deck>
+发布渠道：npm [`dsh-run-deck`](https://www.npmjs.com/package/dsh-run-deck) · 源码 <https://github.com/Aeroscis/dsh-run-deck>
+
+## [0.1.8] - 2026-12-17
+
+### 变更
+
+- **包名改为 `dsh-run-deck`**（去掉 `@aeroscis/` 作用域）：安装命令改为
+  `dsh plugin add dsh-run-deck`。`cordis.patch.yml` 的行 `name` 与客户端
+  ModuleLoader 注册 id 都改为 `dsh-run-deck`；行 `id`、设置命名空间与数据目录不受影响。
+  旧包 `@aeroscis/dsh-run-deck` 停在 0.1.7，不再更新。
 
 ## [0.1.7] - 2026-12-14
 

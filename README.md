@@ -10,13 +10,13 @@
 ## 安装
 
 ```powershell
-dsh plugin add @aeroscis/dsh-run-deck
+dsh plugin add dsh-run-deck
 ```
 
 指定 profile：
 
 ```powershell
-dsh plugin --profile <profile> add @aeroscis/dsh-run-deck
+dsh plugin --profile <profile> add dsh-run-deck
 ```
 
 从本地源码目录安装（改插件时边改边试）：
@@ -32,14 +32,14 @@ dsh plugin --profile <profile> add D:/path/to/dsh-run-deck
 `desktop` 是 Electron 保留名，npm CLI 会拒绝针对它的插件管理请求。这种情况用应用内的插件管理界面，或按下面五步手装：
 
 1. `~/.dsh/profiles/desktop/package.json` 的 `dependencies` 加一条
-   `"@aeroscis/dsh-run-deck": "link:/path/to/dsh-run-deck"`
-2. 同一个文件的 `dsh.profile.bundles` 数组里加 `"@aeroscis/dsh-run-deck"`
+   `"dsh-run-deck": "link:/path/to/dsh-run-deck"`
+2. 同一个文件的 `dsh.profile.bundles` 数组里加 `"dsh-run-deck"`
 3. `dsh.desktopDeselectedBundles` 里不要出现它（那是应用内手动停用的清单）
 4. 在该目录跑 `pnpm install`
 5. 重启应用
 
 第 5 步之前可以用 `dsh --profile desktop --dump-config` 确认输出里有
-`- id: dsh-run-deck  name: '@aeroscis/dsh-run-deck'`。
+`- id: dsh-run-deck  name: 'dsh-run-deck'`。
 
 ### 支持的 DSH 版本
 
