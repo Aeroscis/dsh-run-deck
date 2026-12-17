@@ -72,6 +72,22 @@ jobs:
       - name: 发布形态自检
         run: npm run check
 
+      # 首次发布新包名时是用本地 `npm stage publish` 送审的；随后推标签触发本
+      # workflow 时该版本已经发布，再送审只会因版本已存在而失败。已发布就跳过，
+      # 让标签仍能记录发布点。
+      - name: 版本已发布则跳过送审
+        id: published
+        run: |
+          set -e
+          spec="$(node -p "require('./package.json').name + '@' + require('./package.json').version")"
+          if npm view "$spec" version >/dev/null 2>&1; then
+            echo "$spec 已在 registry 上，跳过送审"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
       # 只进 stage 队列：npm 要求维护者用 2FA 批准后版本才对外可见。
       - name: 送审
+        if: steps.published.outputs.skip != 'true'
         run: npm stage publish
