@@ -4,7 +4,7 @@
 
 发布渠道：npm [`dsh-run-deck`](https://www.npmjs.com/package/dsh-run-deck) · 源码 <https://github.com/Aeroscis/dsh-run-deck>
 
-## [未发布]
+## [0.1.8] - 2026-12-17
 
 ### 变更
 
