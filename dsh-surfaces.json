@@ -40,20 +40,30 @@
           "open"
         ],
         "why": "src/sessions.ts 在宿主文件管理器里打开项目根目录（0.2.3-alpha.3 起；更早的宿主退回 sessionController.openWorkspacePath / openPath，代码里三条都留着）"
+      },
+      {
+        "name": "workspaceRegistry",
+        "members": [
+          "list",
+          "environments"
+        ],
+        "why": "src/manager.ts projectRoots() 从工作区主目录发现项目根：0.4 起 Workspace.path 移除，改读 workspaceRegistry.environments.mainDirectory(defaultEnvironmentId)；旧宿主退回 workspace.path"
       }
     ],
     "packages": [
       "dsh-tools",
       "dsh-host-webserver",
       "dsh-subprocess",
-      "dsh-api-workspace-files"
+      "dsh-api-workspace-files",
+      "dsh-workspace"
     ],
     "providerPackages": [
       "dsh-host-webserver",
       "dsh-commands",
       "dsh-tools",
       "dsh-subprocess-local",
-      "dsh-api-workspace-files"
+      "dsh-api-workspace-files",
+      "dsh-workspace"
     ]
   },
   "client": {

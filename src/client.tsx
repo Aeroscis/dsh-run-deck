@@ -1470,11 +1470,13 @@ function densityFromPoll(
 /**
  * 由会话 id 取该会话的工作目录——**只是"能拿到就用"的旁路**。
  *
- * 客户端 `sessions` 服务（live 目录实测）只有 retain/using/retainInfo/
- * refreshProjections/search/fork/scope/binding，**没有 `get(id)` 也没有 `list()`**，
- * 所以 `header.cwd` 在浏览器侧根本取不到。权威路径是把这个 sessionId 交给 host：
- * host 的 `ctx.sessions.get(id).header.cwd` 就是项目的绝对路径
- * （DSH 硬约束 `session.cwd === workspace.path`）。
+ * 客户端 `sessions` 服务（0.3 实测）只有 retain/using/retainInfo/
+ * refreshProjections/search/fork/scope/binding；0.4 里它的 `list` 是带
+ * getSnapshot/subscribe 的 store 而不是方法，仍然没有可调的 `get(id)`/`list()`，
+ * 所以 `header.cwd` 在浏览器侧取不到。权威路径是把这个 sessionId 交给 host：
+ * host 的 `ctx.sessions.get(id).header.cwd`（内存里在线的会话）或
+ * `sessionController.list()` 的摘要（连空闲的冷会话也带 `cwd`）给出会话自己的工作目录；
+ * 0.4 起 cwd 不再必然等于某个 `workspace.path`。
  *
  * 这里保留 duck typing 只是为了让宿主在将来把 `get`/`list` 加回来时自动受益；
  * 拿不到就返回 null，由 host 用 sessionId 兜底——不会再出现"因为拿不到 cwd
