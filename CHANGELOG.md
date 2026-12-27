@@ -4,6 +4,18 @@
 
 发布渠道：npm [`dsh-run-deck`](https://www.npmjs.com/package/dsh-run-deck) · 源码 <https://github.com/Aeroscis/dsh-run-deck>
 
+## [0.1.9] - 2026-12-28
+
+### 兼容：DSH 0.4.0
+
+- **范围放宽到 0.4.x**：`engines.dsh` 与 peer 加上 `^0.4.0-0`，`dsh-baseline.json` 推进到 0.4.0-rc.1。
+- **项目根目录发现适配工作区存储 v3**：0.4 起 `Workspace.path` 已移除，改为从
+  `workspaceRegistry.environments.mainDirectory(workspace.defaultEnvironmentId)` 取工作区主目录；
+  旧宿主没有 `environments` 时仍退回 `workspace.path`。
+- **会话目录改只走 `sessionController.list`**：0.4 已移除 `sessionController.inspect`，而 `list`
+  的摘要同时覆盖在线与冷会话并带 `cwd`；调用时按新契约传 `AbortSignal`，`inspect` 只留给旧宿主兜底。
+- 兼容探针清单补上 `workspaceRegistry`（含 `environments` 成员）与 `dsh-workspace` 包。
+
 ## [0.1.8] - 2026-12-17
 
 ### 变更

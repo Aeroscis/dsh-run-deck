@@ -1770,6 +1770,61 @@ await check('configPath 不存在时告警并继续，不抛错', async () => {
   );
 });
 
+/* ── 工作区根目录发现：0.4 存储 v3（environments）与旧宿主退回 workspace.path ── */
+
+await check('projectRoots 读 0.4 工作区主目录：environments.mainDirectory(defaultEnvironmentId)', async () => {
+  const { RunDeckManager } = await import(new URL('../lib/manager.js', import.meta.url));
+  const asked = [];
+  const manager = new RunDeckManager({
+    ctx: {
+      get: (name) =>
+        name === 'workspaceRegistry'
+          ? {
+              // 0.4 的 Workspace 没有 path：只有 defaultEnvironmentId。
+              list: () => [
+                { id: 'w1', title: 'demo', defaultEnvironmentId: 'env-1' },
+                { id: 'w2', title: 'other', defaultEnvironmentId: 'env-2' },
+              ],
+              environments: {
+                mainDirectory: (id) => {
+                  asked.push(id);
+                  return id === 'env-1' ? 'D:/work/demo' : 'D:/work/other';
+                },
+              },
+            }
+          : undefined,
+    },
+    version: '0.0.0',
+    config: () => ({ dataDir: '', configPath: '' }),
+    configSource: () => 'defaults',
+    log: () => {},
+  });
+  await manager.refresh();
+  assert.deepEqual(asked, ['env-1', 'env-2'], '应当按工作区的 defaultEnvironmentId 问主目录');
+  assert.deepEqual(
+    manager.listProjects().map((project) => project.root),
+    ['D:/work/demo', 'D:/work/other'],
+  );
+});
+
+await check('projectRoots 兼容旧宿主：没有 environments 时退回 workspace.path', async () => {
+  const { RunDeckManager } = await import(new URL('../lib/manager.js', import.meta.url));
+  const manager = new RunDeckManager({
+    ctx: {
+      get: (name) =>
+        name === 'workspaceRegistry'
+          ? { list: () => [{ id: 'w1', title: 'legacy', path: 'D:/work/legacy' }] }
+          : undefined,
+    },
+    version: '0.0.0',
+    config: () => ({ dataDir: '', configPath: '' }),
+    configSource: () => 'defaults',
+    log: () => {},
+  });
+  await manager.refresh();
+  assert.deepEqual(manager.listProjects().map((project) => project.root), ['D:/work/legacy']);
+});
+
 /* ── 第 5 步：浮动按钮本地覆盖只能改展示，不能改执行 ── */
 
 await check('listButtons 合并 run.json 的 buttons[] 与本地覆盖', async () => {
@@ -3445,6 +3500,31 @@ await check('目录 list 里没有 cwd 时退到 inspect，且取 meta.cwd 而�
   assert.equal(inspected, 1);
 });
 
+await check('sessionController.list 按 0.4 契约收到真实 AbortSignal；没有 inspect 也能解析', async () => {
+  const { RunDeckManager } = await import(new URL('../lib/manager.js', import.meta.url));
+  let seenRequest;
+  let seenSignal;
+  const controller = {
+    list: async (request, signal) => {
+      seenRequest = request;
+      seenSignal = signal;
+      return { items: [{ sessionId: 'cold-1', agentAvailable: false, cwd: 'D:/work/cold' }] };
+    },
+    // 0.4 的 SessionController 已没有 inspect：这里故意不给。
+  };
+  const manager = new RunDeckManager({
+    ctx: fakeCatalogCtx({ sessions: { get: () => undefined, list: () => [] }, controller }),
+    version: '0.0.0',
+    config: () => ({ dataDir: '', configPath: '' }),
+    configSource: () => 'defaults',
+    log: () => {},
+  });
+  assert.equal(await manager.sessionCwdAsync('cold-1'), 'D:/work/cold');
+  assert.deepEqual(seenRequest, {});
+  assert.ok(seenSignal instanceof AbortSignal, 'list 的第二个参数必须是真实 AbortSignal');
+  assert.equal(seenSignal.aborted, false);
+});
+
 await check('内存存储里有这条会话时不读会话目录；目录抛错也只记告警', async () => {
   const { RunDeckManager } = await import(new URL('../lib/manager.js', import.meta.url));
   let listed = 0;
@@ -4676,4 +4756,3 @@ await check('openPathInFileManager：一个都没有 → 如实说明能力不�
 
 console.log(`\n${passed} checks passed${failed > 0 ? `, ${failed} FAILED` : ''}`);
 if (failed > 0) process.exitCode = 1;
-

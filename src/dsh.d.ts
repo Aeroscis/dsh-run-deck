@@ -270,14 +270,15 @@ interface DshSessionControllerService {
    * 会话检视/列表：**不要求会话是"活的"**，这是本条接口存在的唯一理由。
    *
    * 形状抄自本机 `dsh-api-session-controller/lib/typert.host.js` 里导出的声明：
-   *   - `inspect(sessionId, signal?) → SessionInspection`
+   *   - `list(_request: SessionListRequest, signal) → SessionListValue`
+   *     `SessionListRequest = { cursor? }`、`SessionListValue = { items: SessionSummary[] }`、
+   *     `SessionSummary = { sessionId; agentAvailable; …; cwd? }` → 一条摘要就够，便宜。
+   *     0.4 起签名要求传 `signal`（内部对摘要读取做取消），在线与冷会话都带 `cwd`。
+   *   - `inspect(sessionId, signal?) → SessionInspection`（0.3 及更早才有；0.4 已移除）
    *     `SessionInspection extends SessionStorageMetadata { events }`，
    *     `SessionStorageMetadata = { meta: SessionHeader; inheritedEventCount }`，
    *     `SessionHeader.cwd?` → 也就是 `inspection.meta.cwd`。
    *     ⚠️ 它**连整条会话日志一起返回**，所以只在 list 也查不到时才走，且扫描时跳过 `events`。
-   *   - `list(_request: SessionListRequest, signal) → SessionListValue`
-   *     `SessionListRequest = { cursor? }`、`SessionListValue = { items: SessionSummary[] }`、
-   *     `SessionSummary = { sessionId; agentAvailable; …; cwd? }` → 一条摘要就够，便宜。
    *
    * 为什么需要它：`ctx.sessions` 是**内存**存储，只有"被激活过"的会话在里面
    * （agent 活着、或被某个执行链持有）。侧边栏点开一条空闲会话时它不在内存里，
@@ -288,17 +289,39 @@ interface DshSessionControllerService {
   list?(request: { cursor?: string }, signal?: AbortSignal): Promise<unknown>;
 }
 
-/** `ctx.workspaceRegistry` — 用来判断一个目录是否已经是 DSH 工作区。 */
+/**
+ * 一个工作区的环境存储（`workspaceRegistry.environments`，0.4 起提供）。
+ * 工作区不再直接记目录，`defaultEnvironmentId` 指向的环境主目录才是它的主目录。
+ */
+interface DshWorkspaceEnvironmentStore {
+  /** 某个环境的主目录（第一个资源）；环境 id 不存在时抛 `EnvironmentUnknownError`。 */
+  mainDirectory(environmentId: string): string;
+}
+
+/** 一个工作区记录：0.2/0.3 有 `path`，0.4 起改为 `defaultEnvironmentId`。 */
+interface DshWorkspaceRecord {
+  readonly id: string;
+  readonly title?: string;
+  /** 0.4 起：这个工作区默认环境的 id（目录通过 `environments.mainDirectory` 读取）。 */
+  readonly defaultEnvironmentId?: string;
+  /** 0.2–0.3 的目录字段；0.4 已移除，只在旧宿主上退回它。 */
+  readonly path?: string;
+}
+
+/** `ctx.workspaceRegistry` — 项目根目录来源之一（工作区的主目录）。 */
 interface DshWorkspaceRegistryService {
-  list(): { readonly id: string; readonly path: string; readonly title: string }[];
-  resolveByPath(path: string): Promise<{ readonly id: string; readonly path: string } | undefined>;
+  list(): readonly DshWorkspaceRecord[];
+  /** 0.4 起提供；旧宿主没有这个字段。 */
+  readonly environments?: DshWorkspaceEnvironmentStore;
+  resolveByPath?(path: string): Promise<DshWorkspaceRecord | undefined>;
 }
 
 /**
  * `ctx.sessions` — 内存里的会话存储（host 半边）。
  *
  * 用途只有一个：把插槽交给插件的 sessionId 解析成项目根目录
- * （`session.header.cwd`，DSH 硬约束 `session.cwd === workspace.path`）。
+ * （`session.header.cwd`）。0.4 起会话可以不属于任何工作区、工作区也可以有多个目录，
+ * 所以只把 header.cwd 当作这条会话自己的工作目录，不再假设它等于 workspace.path。
  * 形状抄自 live Inspect 目录（get / list 两个都在）。
  */
 interface DshSessionLike {

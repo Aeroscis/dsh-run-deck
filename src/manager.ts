@@ -110,6 +110,35 @@ async function fileExists(path: string): Promise<boolean> {
   }
 }
 
+/**
+ * 一个工作区的主目录。
+ *
+ * 0.4（workspace 存储 v3）起 `Workspace.path` 已移除：目录挂在
+ * `workspaceRegistry.environments` 里，由 `defaultEnvironmentId` 指向的环境主目录给出。
+ * 旧宿主（0.2/0.3）没有 `environments`，仍读 `workspace.path`。
+ */
+function workspaceMainDirectory(
+  registry: DshWorkspaceRegistryService,
+  workspace: DshWorkspaceRecord,
+): string | undefined {
+  const environmentId = workspace.defaultEnvironmentId;
+  const environments = registry.environments;
+  if (
+    typeof environmentId === 'string' &&
+    environmentId.length > 0 &&
+    environments !== undefined &&
+    typeof environments.mainDirectory === 'function'
+  ) {
+    try {
+      const directory = environments.mainDirectory(environmentId);
+      if (typeof directory === 'string' && directory.length > 0) return directory;
+    } catch {
+      // 环境记录异常（例如宿主迁移到一半）：有旧 path 就退回它，没有就跳过这个工作区。
+    }
+  }
+  return typeof workspace.path === 'string' && workspace.path.length > 0 ? workspace.path : undefined;
+}
+
 /* ── 会话目录 → cwd 的兜底扫描 ──
  *
  * 只在"内存会话存储里没有这条会话"时才走到这里，所以要点是**老实不猜**：
@@ -587,7 +616,7 @@ export class RunDeckManager {
   }
 
   /**
-   * 项目根目录 = DSH 工作区 ∪ `configPath` 显式指的那一个。
+   * 项目根目录 = DSH 工作区（主目录）∪ 会话的 cwd ∪ `configPath` 显式指的那一个。
    *
    * `configPath` 的两种合法形态（按磁盘事实分派，不猜）：
    *   - 指向**目录**：按普通项目根目录处理，读 `<dir>/.dsh/run-deck/run.json`
@@ -602,9 +631,12 @@ export class RunDeckManager {
     const roots: string[] = [];
 
     const registry = this.deps.ctx.get<DshWorkspaceRegistryService>('workspaceRegistry');
-    if (registry !== undefined) {
+    if (registry !== undefined && typeof registry.list === 'function') {
       try {
-        for (const workspace of registry.list()) roots.push(workspace.path);
+        for (const workspace of registry.list()) {
+          const directory = workspaceMainDirectory(registry, workspace);
+          if (directory !== undefined) roots.push(directory);
+        }
       } catch (error) {
         this.recordWarning(`读工作区列表失败：${String(error)}`);
       }
@@ -612,8 +644,9 @@ export class RunDeckManager {
 
     // 会话的 cwd 也是项目来源，而且比工作区注册表更可靠：
     // 桌面版实测 `workspaceRegistry.list()` 返回空（扫描到 0 个根目录），
-    // 但每个会话的 `header.cwd` 就是它所在项目的绝对路径（DSH 硬约束
-    // `session.cwd === workspace.path`）。这样"你实际在做的项目"一定被发现，
+    // 但每个会话的 `header.cwd` 就是它自己的绝对路径。0.4 起会话可以不属于
+    // 任何工作区（工作区也可以拥有多个目录），所以这里只认会话自己的 header.cwd，
+    // 不再假设 cwd === workspace.path。"你实际在做的项目"一定被发现，
     // 不依赖客户端报 cwd，也不要求目录先被注册成工作区。
     const sessions = this.deps.ctx.get<{
       list?: () => Array<{ header?: { cwd?: string } }>;
@@ -632,7 +665,7 @@ export class RunDeckManager {
     const configPath = this.deps.config().configPath.trim();
     if (configPath.length > 0) {
       // 整个插件内部一律用 `/`（Windows 上 `\` 也能用，但两种混着会出现
-      // "同一个目录比较不相等"的怪事——DshWorkspaceEntity.path 也是归一化过的）。
+      // "同一个目录比较不相等"的怪事——宿主给的工作区目录本身也是规范化过的）。
       const normalized = configPath.replaceAll('\\', '/');
       let stats: import('node:fs').Stats | undefined;
       try {
@@ -729,6 +762,8 @@ export class RunDeckManager {
    *
    * 顺序：内存（免费、最准）→ 缓存 → 会话目录。解析成功就**缓存**——一条会话的
    * cwd 在创建时就定了，不会变，所以 2.5 秒一次的轮询不会反复读会话目录。
+   * 0.4 起 `sessionController.inspect` 已移除，但 `list` 的摘要同时带在线与冷会话的
+   * `cwd`，所以只走 `list` 就够；`inspect` 只作为 0.3 及更早宿主的兜底留着。
    */
   async sessionCwdAsync(sessionId: string): Promise<string | null> {
     const trimmed = sessionId.trim();
@@ -760,10 +795,11 @@ export class RunDeckManager {
       return null;
     }
 
-    // 先 list：一次调用覆盖 attached + persisted 两种会话。
+    const signal = new AbortController().signal;
+    // 先 list：一次调用覆盖 attached + persisted 两种会话。0.4 起 list 要求传 signal。
     if (typeof controller.list === 'function') {
       try {
-        const items = await controller.list({}, undefined);
+        const items = await controller.list({}, signal);
         const found = findCwdInCatalog(items, trimmed);
         if (found !== null) {
           this.rememberCwd(trimmed, found);
@@ -779,7 +815,7 @@ export class RunDeckManager {
     // 所以只在 list 也查不到时走，并且扫描时绕开 events。
     if (typeof controller.inspect === 'function') {
       try {
-        const inspection = await controller.inspect(trimmed, undefined);
+        const inspection = await controller.inspect(trimmed, signal);
         const found = findCwdInInspection(inspection);
         if (found !== null) {
           this.rememberCwd(trimmed, found);
@@ -1488,8 +1524,8 @@ export class RunDeckManager {
    *
    * 为什么由客户端报而不是 host 猜：宿主**没有**"当前工作区"这个概念
    * （`workspaceDomainState` 只有有序列表 + defaultWorkspaceId，没有 activeWorkspaceId）。
-   * 而客户端渲染哪条会话它是知道的，会话的 `header.cwd` 就是权威的项目根目录
-   * （DSH 的硬约束：`session.cwd === workspace.path`）。
+   * 而客户端渲染哪条会话它是知道的，会话的 `header.cwd` 就是这条会话自己的工作目录
+   * （0.4 起会话可以不属于任何工作区，工作区也可以有多个目录）。
    */
   focusProject(cwd: string): FocusedProject {
     const trimmed = cwd.trim();
