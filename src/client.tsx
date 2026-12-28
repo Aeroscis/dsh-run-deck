@@ -158,11 +158,11 @@ const ZH: Record<string, string> = {
   createHelp:
     '给当前工作区建一个「启动项」：一个按钮，点它就在项目里跑一条固定命令（dev server、构建、测试这类）。\n\n填名称和一行命令就能建；上面的候选点一下自动填。工作目录、环境变量、就绪正则这些在「更多设置」里。\n\n条目写进项目的 .dsh/run-deck/run.json（和手改同一个文件，可以进 git），创建后自动钉到上面的按钮条。',
   createHelpAgent:
-    '不想自己填：对 agent 说「帮我加一个跑 dev server 的按钮」就行——它会用 run-deck 工具写进同一个 run.json，按钮条上就会出现。要改已有条目，可以到 ☰「管理」面板点「编辑」，也可以让它直接改 .dsh/run-deck/run.json。',
+    '不想自己填：对 agent 说「给 run-deck（运行配置）加一个跑 dev server 的按钮」就行——它会用 run-deck 工具写进同一个 run.json，按钮条上就会出现。请求里要带上插件名 run-deck 或「运行配置」，只说「加个按钮」可能会被理解成改项目自己的界面。要改已有条目，可以到 ☰「管理」面板点「编辑」，也可以让它直接改 .dsh/run-deck/run.json。',
   // + 面板里常驻的一句红字：把「?」里那段"让 agent 代劳"压缩成一句，
   // 只留触发语与两条出口，免得用户根本不去展开问号。
   createHelpAgentShort:
-    '不想自己填：对 agent 说「帮我加一个跑 dev server 的按钮」，它会写进同一个 run.json；改已有条目到 ☰「管理」点「编辑」，或让它直接改这个文件。',
+    '不想自己填：对 agent 说「给 run-deck（运行配置）加一个跑 dev server 的按钮」，它会写进同一个 run.json；改已有条目到 ☰「管理」点「编辑」，或让它直接改这个文件。',
   detectTitle: '从项目里检测',
   detectHint: '点一条就填进下面的表单（填进去之后仍然可以改）。',
   detectLoading: '正在读 package.json…',
@@ -320,9 +320,9 @@ const EN: Record<string, string> = {
   createHelp:
     'Adds a launch entry to this workspace: a button that runs one fixed command in the project (a dev server, a build, tests).\n\nA name and a one-line command are enough; detected candidates above fill the form in one click. Working directory, env vars and ready patterns live under "More settings".\n\nThe entry is written into the project’s .dsh/run-deck/run.json (the same file you could edit by hand; it can go into git) and pinned to the bar above.',
   createHelpAgent:
-    'Rather not fill it in? Tell your agent: "add a launch button that runs npm run dev" — it uses the run-deck tool to write the same run.json, and the button appears on the bar. To change existing entries, use "Edit" in the ☰ manage panel, or ask it to edit .dsh/run-deck/run.json directly.',
+    'Rather not fill it in? Tell your agent: "add a launch button to run-deck (Run deck) that runs npm run dev" — it uses the run-deck tool to write the same run.json, and the button appears on the bar. Name the plugin (run-deck, 运行配置 or Run deck): a bare "add a button" may be read as editing the project’s own UI. To change existing entries, use "Edit" in the ☰ manage panel, or ask it to edit .dsh/run-deck/run.json directly.',
   createHelpAgentShort:
-    'Rather not fill it in? Tell your agent "add a button that runs my dev server" — it writes the same run.json and the button appears on the bar. To change an entry, use "Edit" in the ☰ manage panel, or ask it to edit the file.',
+    'Rather not fill it in? Tell your agent "add a launch button to run-deck (Run deck) that runs my dev server" — it writes the same run.json and the button appears on the bar. To change an entry, use "Edit" in the ☰ manage panel, or ask it to edit the file.',
   detectTitle: 'Detected in this project',
   detectHint: 'Click one to fill the form below (you can still change every field).',
   detectLoading: 'Reading package.json…',
@@ -590,7 +590,9 @@ const CSS = [
   // 破坏性动作（隐藏这个工作区的按钮条）：红字 + 红描边。
   // 朴素透明按钮在条里和普通文字长得一样，点之前看不出这是"会改状态"的那颗。
   '.__ru_btnDanger{color:var(--dsw-alias-state-error-primary);border:1px solid var(--dsw-alias-state-error-primary);font-weight:600}',
-  '.__ru_btnLabel{min-width:0;overflow:hidden;text-overflow:ellipsis}',
+  // 行高不能跟着 `.__ru_btn` 用 1：13px 行盒装不下字形上下沿，再叠上
+  // overflow:hidden 做省略号，中文笔画和拉丁字母的升部/降部都会被裁掉。
+  '.__ru_btnLabel{min-width:0;overflow:hidden;text-overflow:ellipsis;line-height:normal}',
   // ── 图标：**定尺**的方框，不跟着密度变 ──
   // 图标是 emoji / 字形，宽度本来就不一样（`👁` 比 `▶` 宽），直接内联进胶囊会
   // 让同一档里每个按钮的图标忽大忽小、按钮宽度也跟着跳。这里统一塞进 16×16 的
@@ -623,7 +625,7 @@ const CSS = [
   '@keyframes __ru_pulse{0%,100%{opacity:1}50%{opacity:.35}}',
   '.__ru_grow{flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:6px;overflow:hidden}',
   // 全部按钮被收起时的"说明 + 出口"：条还在，只是中间空着。
-  '.__ru_emptyNote{flex:none;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-tertiary);font-size:12px}',
+  '.__ru_emptyNote{flex:none;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:normal}',
   '.__ru_tail{flex:none;display:flex;align-items:center;gap:6px}',
   // 弹出面板 / 溢出菜单：锚在条的上方。
   // ⚠️ 这里的 z-index 只是**我们这条 host 上下文内部**的顺序，跨上下文（比如压过宿主的

@@ -21,7 +21,7 @@ const { expandVariables, deriveId } = await import(new URL('../lib/config.js', i
 const { matchReady, renderCommandLine } = await import(new URL('../lib/exec.js', import.meta.url));
 const { resolveServerReady, resolveOnReady, wouldCycle, initialHookState, observeLine } =
   await import(new URL('../lib/hooks.js', import.meta.url));
-const { dispatchToolArgs, createToolEntry, renderToolResult, TOOL_NAME } = await import(new URL('../lib/tool.js', import.meta.url));
+const { dispatchToolArgs, createToolEntry, renderToolResult, TOOL_NAME, TOOL_DESCRIPTION } = await import(new URL('../lib/tool.js', import.meta.url));
 const {
   readLayoutFile,
   writeLayoutFile,
@@ -1051,6 +1051,18 @@ const ENTRIES = [
 
 await check('工具名是 run-deck', async () => {
   assert.equal(TOOL_NAME, 'run-deck');
+});
+
+await check('工具描述：必须点名插件才认领，create 是明确的新建入口', async () => {
+  assert.ok(TOOL_DESCRIPTION.includes('dsh-run-deck'));
+  assert.ok(TOOL_DESCRIPTION.includes('运行配置'));
+  assert.ok(TOOL_DESCRIPTION.includes('ONLY when the user explicitly names this plugin'));
+  assert.ok(TOOL_DESCRIPTION.includes('NOT a request for this tool'));
+  assert.ok(TOOL_DESCRIPTION.includes('create adds a new launch button'));
+  assert.ok(
+    !TOOL_DESCRIPTION.includes('this tool never accepts a free-form command'),
+    '不能再写和 create 矛盾的「本工具从不接受自由命令」',
+  );
 });
 
 await check('action=run 按 entry_id 精确定位并发起', async () => {

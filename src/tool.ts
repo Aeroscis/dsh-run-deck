@@ -11,7 +11,8 @@
  * **agent 侧**：让模型能按 id 把一个条目跑起来，以及**停下来**。
  *
  * 安全边界与 HTTP 路由完全一致：
- *   - 参数只有 `entry_id`（和可选的 `project_root` 命中的那一条），**不接受命令**
+ *   - `run` / `stop` / `rerun` / `logs` 只按 id 定位清单里的条目，**不接受命令**
+ *   - `create` 接受命令，但只把条目写进清单（`.dsh/run-deck/run.json`），不执行
  *   - `stop` / `rerun` 用 `run_id`，那是 host 自己发的，不是外部输入
  *
  * `@deepseek-ai/dsh-tools` 是**动态 import**（可选依赖）：
@@ -30,26 +31,33 @@ type DshDefineTool = (definition: DshToolDefinition) => unknown;
 export const TOOL_NAME = 'run-deck';
 
 /**
- * 工具描述：说清"它只跑 run.json 里声明过的东西"、条目怎么来（可建可手改），
- * 以及几条**不看文档就一定会踩**的事实（每一条都来自实际误用）：
+ * 工具描述：说清"这是 dsh-run-deck（运行配置 / Run deck）的启动按钮工具"、
+ * 只有用户点名插件时才认领、条目怎么来（可建可手改），以及几条**不看文档就一定会踩**的事实
+ * （每一条都来自实际误用）：
  *
+ *   - 只说「加按钮」而没点名 run-deck / 运行配置 不算本工具的请求（避免在 GUI 项目里误改 UI）
+ *   - 清单是注册时的快照，不塞进描述；现有条目与运行状态以 action=list 为准
  *   - entry id 属于某一个项目的清单，不是全局 id
  *   - 命令的 cwd 默认是项目根目录，`${workspaceFolder}` 也是项目根目录
  *   - create 只写清单、不启动；run 会返回 run_id，stop/rerun/logs 都要它
  *   - 输出不流式推给模型，要看最近几行必须显式调 logs（可带 wait_ms）
  *   - 清单是本机项目文件，可能被 .gitignore 忽略，写它不等于要提交
  */
-const TOOL_DESCRIPTION = [
-  'Run a configured entry from a project’s .dsh/run-deck/run.json (VS Code tasks.json vocabulary).',
-  'The entry must already exist in that manifest: this tool never accepts a free-form command.',
+export const TOOL_DESCRIPTION = [
+  'Create and control launch buttons on the dsh-run-deck (运行配置 / Run deck) floating launch bar above the message composer.',
+  'Each button is an entry in a project’s .dsh/run-deck/run.json (VS Code tasks.json vocabulary).',
+  'Use this tool ONLY when the user explicitly names this plugin — run-deck, dsh-run-deck, 运行配置 or Run deck — and asks to add, change, run or stop one of its launch buttons/entries.',
+  'A bare request to “add a button” (帮我加个按钮) without the plugin name is NOT a request for this tool: in an app or GUI project it likely means the project’s own UI. Do not claim it; ask the user when the target is unclear.',
   'Actions: list, validate, run, stop, rerun, create, logs.',
+  'create adds a new launch button (entry) from a command line or command + args — no existing manifest or entry is needed — and only writes the manifest; it does not start anything.',
+  'run / stop / rerun / logs act only on entries already declared in the manifest and never accept a free-form command.',
   'Facts worth knowing before calling:',
   '(0) action=list is the read-only way to see what exists: it returns every project root, every entry id, its command line,',
-  'whether it is background, and that entry’s latest run status. Call it before guessing an id; /run-deck list is the human version.',
+  'whether it is background, and that entry’s latest run status. Call it for the current inventory (if a project has no entries yet, action=create adds the first one and creates .dsh/run-deck/run.json if missing); /run-deck list is the human version.',
   '(1) entry ids belong to one project’s manifest, not to the machine. run resolves entry_id against the projects the host currently knows',
   '(registered workspaces and session cwds). If the entry lives in another directory, pass project_root = that directory (the one containing .dsh/run-deck/run.json).',
   '(2) The command runs with cwd = the project root by default; ${workspaceFolder} in the manifest also expands to the project root.',
-  '(3) create only writes the entry into the manifest — it does not start anything. Without project_root it writes into the calling session’s cwd.',
+  '(3) Without project_root, create writes into the calling session’s cwd.',
   'It returns entry_id; call action=run to start it. The button appears on the floating bar within ~3s, and editing the manifest by hand is equally valid.',
   'create accepts either one command line, or — when the line cannot be parsed (powershell -Command "…", arguments with spaces) —',
   'command = the program alone plus args = the exact argument array; with args, command is no longer split on spaces.',
@@ -73,8 +81,9 @@ export const PARAMETERS = {
     required: true,
     enum: ['list', 'validate', 'run', 'stop', 'rerun', 'create', 'logs'],
     description:
-      'Which action to take. list = read-only inventory of every entry (call this before guessing an id); '
-      + 'validate = check a manifest and list every problem; run / stop / rerun / logs; create = write a new entry without starting it.',
+      'Which action to take. create = add a new launch button (entry) to .dsh/run-deck/run.json without starting it; '
+      + 'list = read-only inventory of every entry (call this before guessing an id); '
+      + 'validate = check a manifest and list every problem; run / stop / rerun / logs.',
   },
   entry_id: {
     type: 'string',
@@ -138,7 +147,7 @@ export const PARAMETERS = {
   },
   label: {
     type: 'string',
-    description: 'Human-readable name for the new entry. Required for action=create; also sets the default id.',
+    description: 'Human-readable name for the new launch button. Required for action=create; also sets the default id.',
   },
   command: {
     type: 'string',
@@ -935,20 +944,9 @@ export async function registerRunDeckTool(
     create: (projectRoot, input) => createToolEntry(manager, projectRoot, input),
   };
 
-  /** 工具描述里要带的条目清单（模型先看这里就知道有哪些 id）。 */
-  const entryList = (): string => {
-    const lines: string[] = [];
-    for (const project of manager.listProjects()) {
-      if (project.entries.length === 0) continue;
-      lines.push(`${project.name} (${project.root}):`);
-      for (const entry of project.entries) lines.push(`  - ${entry.id}: ${entry.label}`);
-    }
-    return lines.length > 0 ? `\n\nDeclared entries:\n${lines.join('\n')}` : '';
-  };
-
   const tool = defineTool({
     name: TOOL_NAME,
-    description: TOOL_DESCRIPTION + entryList(),
+    description: TOOL_DESCRIPTION,
     parameters: PARAMETERS as unknown as Record<string, unknown>,
     output: {
       schema: OUTPUT_SCHEMA as unknown as Record<string, unknown>,
