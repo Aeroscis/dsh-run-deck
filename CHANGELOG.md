@@ -4,6 +4,22 @@
 
 发布渠道：npm [`dsh-run-deck`](https://www.npmjs.com/package/dsh-run-deck) · 源码 <https://github.com/Aeroscis/dsh-run-deck>
 
+## [Unreleased]
+
+### 修复
+
+- **工具只在用户点名插件时认领**：工具描述写明只在用户点名 `run-deck` / `dsh-run-deck` /
+  「运行配置」/ `Run deck` 并要求操作启动按钮时才使用；只说「帮我加个按钮」不算，避免在
+  GUI 项目里被理解成改项目自己的界面。`+` 面板和 README 的示例同步改为点名插件的说法。
+- **工具描述去掉静态条目清单**：不再在注册时拼入 `Declared entries` 快照（新建条目不会更新、
+  空清单也没有提示），改为让模型用 `action=list` 查当前清单。
+- **修正与 `create` 矛盾的工具描述**：`create` 接受命令新建条目、只写清单不执行；
+  `run` / `stop` / `rerun` / `logs` 才只认清单里已有条目。包描述同步改为「执行只认清单里的
+  命令，不接受自由命令」。
+- **按钮条文字不再被上下裁剪**：按钮 `label` 与空态说明的 CSS 加 `line-height:normal`，
+  避免继承按钮的 `line-height:1` 后中文字形与拉丁字母升部/降部被 `overflow:hidden` 裁掉；
+  横向省略号保留。
+
 ## [0.1.9] - 2026-12-28
 
 ### 兼容：DSH 0.4.0
