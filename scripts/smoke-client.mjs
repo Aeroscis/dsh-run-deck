@@ -1546,6 +1546,18 @@ await (async () => {
     }
   });
 
+  await check('条上的文字按 normal 行高撑开：label 与空态说明不被上下裁掉', () => {
+    const css = String(x.CSS ?? '');
+    const rule = (selector) =>
+      new RegExp(`(${selector.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')})\\{[^}]*\\}`, 'u').exec(css)?.[0] ?? '';
+    const label = rule('.__ru_btnLabel');
+    assert.match(label, /overflow:hidden/u, 'label 还要靠 overflow:hidden 做横向省略');
+    assert.match(label, /text-overflow:ellipsis/u, 'label 丢了横向省略号');
+    assert.match(label, /line-height:normal/u, 'label 继承 line-height:1 会裁掉字形上下沿');
+    const empty = rule('.__ru_emptyNote');
+    assert.match(empty, /line-height:normal/u, '空态说明继承条上的 line-height:1 也会被裁');
+  });
+
   await check('「+」面板：字段控件、检测候选与分段结构都在包里（文案中英各一份）', () => {
     const css = String(x.CSS ?? '');
     for (const cls of ['__ru_advanced', '__ru_chip', '__ru_moreToggle', '__ru_textarea', '__ru_field', '__ru_panel']) {
@@ -1606,6 +1618,17 @@ await (async () => {
       false,
       '长版那段只该在「?」展开后出现，不该常驻',
     );
+  });
+
+  await check('agent 示例必须点名插件（run-deck / 运行配置 / Run deck）', () => {
+    for (const text of [x.ZH.createHelpAgent, x.ZH.createHelpAgentShort]) {
+      assert.ok(text.includes('run-deck'), '中文示例要点名 run-deck');
+      assert.ok(text.includes('运行配置'), '中文示例要点名「运行配置」');
+    }
+    for (const text of [x.EN.createHelpAgent, x.EN.createHelpAgentShort]) {
+      assert.ok(text.includes('run-deck'), 'English hint must name run-deck');
+      assert.ok(text.includes('Run deck'), 'English hint must name Run deck');
+    }
   });
 
   await check('红字只用在常驻位：「?」里那段保持普通字色（用户已主动点开，红字会把强调稀释）', () => {
