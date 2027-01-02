@@ -395,4 +395,4 @@ npm run compat     # 比对宿主接口与 dsh-baseline.json 里记录的参照�
 
 ## 许可
 
-MIT
+[MITNC-1.0](LICENSE)
